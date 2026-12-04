@@ -26,6 +26,9 @@ namespace CodexLongxiaSwitcher
     internal sealed class MainWindow : Window
     {
         private readonly string _codexHome;
+        private readonly bool _skipStartupNetwork;
+        private AppPersistedState _appState;
+        private UpdateManifestInfo _latestUpdateInfo;
         private CodexExecutable _codex;
         private readonly ResourceDictionary _themeResources;
         private bool _isDarkTheme;
@@ -50,6 +53,9 @@ namespace CodexLongxiaSwitcher
 
         private Path _themeToggleIcon;
         private TextBlock _themeToggleLabel;
+        private Border _updateBannerPill;
+        private Path _updateBannerIcon;
+        private TextBlock _updateBannerText;
 
         private Grid _switchPage;
         private ScrollViewer _rechargePage;
@@ -71,8 +77,17 @@ namespace CodexLongxiaSwitcher
 
         private Button _confirmKeyBtn;
         private Button _clearKeyBtn;
+        private ComboBox _historyKeysCombo;
+        private bool _syncingHistoryCombo;
+        private Button _copyKeyBtn;
+        private Button _removeHistoryKeyBtn;
+        private Button _connTestBtn;
         private Ellipse _balanceDot;
         private TextBlock _balanceText;
+        private StackPanel _tab1GroupPanel;
+        private ComboBox _tab1GroupCombo;
+        private Button _tab1ApplyGroupBtn;
+        private Button _tab1LoginForGroupBtn;
         private Button _goRechargeMiniBtn;
 
         private TextBlock _checkedCountText;
@@ -109,8 +124,13 @@ namespace CodexLongxiaSwitcher
         private Border _accountInfoPanel;
         private TextBlock _accountEmailText;
         private TextBlock _accountBalanceValueText;
+        private List<AccountApiKeyItem> _accountKeys = new List<AccountApiKeyItem>();
+        private List<UserGroupItem> _availableGroups = new List<UserGroupItem>();
         private ComboBox _accountKeysCombo;
         private Button _applyAccountKeyBtn;
+        private ComboBox _accountGroupCombo;
+        private Button _saveAccountGroupBtn;
+        private Button _createKeyQuickBtn;
         private Button _refreshProfileBtn;
         private Button _logoutAccountBtn;
 
@@ -140,19 +160,24 @@ namespace CodexLongxiaSwitcher
         private Button _redeemBtn;
         private TextBlock _rechargeStatusText;
 
-        public MainWindow()
+        public MainWindow(bool skipStartupNetwork = false)
         {
+            _skipStartupNetwork = skipStartupNetwork;
             _codexHome = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".codex");
             string envHome = Environment.GetEnvironmentVariable("CODEX_HOME");
             if (!string.IsNullOrWhiteSpace(envHome)) _codexHome = envHome.Trim();
 
+            _appState = _skipStartupNetwork
+                ? new AppPersistedState()
+                : AppStateStore.Load(null, _codexHome);
+
             Title = "龙虾助手 · Codex Desktop";
-            Width = 960;
-            Height = 650;
-            MinWidth = 860;
-            MinHeight = 590;
+            Width = 980;
+            Height = 670;
+            MinWidth = 880;
+            MinHeight = 610;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
@@ -161,7 +186,7 @@ namespace CodexLongxiaSwitcher
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
-            _isDarkTheme = false; // Crisp Apple/Codex Porcelain Studio default; 1-click Obsidian toggle in sidebar
+            _isDarkTheme = _appState.IsDarkTheme;
             _themeResources = ThemeControls.BuildThemeResources(_isDarkTheme);
             Resources.MergedDictionaries.Add(_themeResources);
 
@@ -189,7 +214,7 @@ namespace CodexLongxiaSwitcher
                 StopOrderPolling();
             };
 
-            RefreshCodexDetection(false);
+            InitializeFromPersistedState();
         }
 
         public void SelectTabForTest(int tabIndex)
@@ -210,6 +235,11 @@ namespace CodexLongxiaSwitcher
             _isDarkTheme = !_isDarkTheme;
             ThemeControls.ApplyPalette(_themeResources, _isDarkTheme);
             UpdateThemeButtonVisual();
+            if (_appState != null && !_skipStartupNetwork)
+            {
+                _appState.IsDarkTheme = _isDarkTheme;
+                PersistStateBestEffort();
+            }
         }
 
         private void UpdateThemeButtonVisual()
@@ -557,6 +587,76 @@ namespace CodexLongxiaSwitcher
             envCard.Child = envStack;
             bottomDock.Children.Add(envCard);
 
+            // Update check + Open .codex folder row
+            Grid utilRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            utilRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            utilRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            utilRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _updateBannerPill = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 6, 7, 6),
+                Cursor = Cursors.Hand,
+                ToolTip = "检查客户端新版本并支持免重装一键热更新"
+            };
+            _updateBannerPill.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            _updateBannerPill.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            StackPanel updInner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            _updateBannerIcon = ThemeControls.CreateDynamicIcon(ThemeControls.IconDownload, 12.5, "TextSecondary");
+            _updateBannerIcon.Margin = new Thickness(0, 0, 4, 0);
+            _updateBannerText = new TextBlock
+            {
+                Text = "检查更新",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _updateBannerText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            updInner.Children.Add(_updateBannerIcon);
+            updInner.Children.Add(_updateBannerText);
+            _updateBannerPill.Child = updInner;
+            _updateBannerPill.MouseEnter += delegate
+            {
+                if (_latestUpdateInfo == null || !_latestUpdateInfo.HasNewerVersion)
+                    _updateBannerPill.SetResourceReference(Border.BackgroundProperty, "NavHoverBg");
+            };
+            _updateBannerPill.MouseLeave += delegate
+            {
+                if (_latestUpdateInfo == null || !_latestUpdateInfo.HasNewerVersion)
+                    _updateBannerPill.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            };
+            _updateBannerPill.MouseLeftButtonUp += OnCheckUpdateClick;
+
+            Border openDirPill = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 6, 7, 6),
+                Cursor = Cursors.Hand,
+                ToolTip = "打开本机 Codex 配置目录 (.codex)"
+            };
+            openDirPill.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            openDirPill.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            StackPanel dirInner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            Path folderIcon = ThemeControls.CreateDynamicIcon(ThemeControls.IconFolder, 12.5, "TextSecondary");
+            folderIcon.Margin = new Thickness(0, 0, 5, 0);
+            TextBlock dirLbl = new TextBlock { Text = "配置目录", FontSize = 11.5, FontWeight = FontWeights.Medium };
+            dirLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            dirInner.Children.Add(folderIcon);
+            dirInner.Children.Add(dirLbl);
+            openDirPill.Child = dirInner;
+            openDirPill.MouseEnter += delegate { openDirPill.SetResourceReference(Border.BackgroundProperty, "NavHoverBg"); };
+            openDirPill.MouseLeave += delegate { openDirPill.SetResourceReference(Border.BackgroundProperty, "CardBg"); };
+            openDirPill.MouseLeftButtonUp += OnOpenCodexDirClick;
+
+            Grid.SetColumn(_updateBannerPill, 0);
+            Grid.SetColumn(openDirPill, 2);
+            utilRow.Children.Add(_updateBannerPill);
+            utilRow.Children.Add(openDirPill);
+            bottomDock.Children.Add(utilRow);
+
             // Theme toggle + Official Site row
             Grid toolRow = new Grid();
             toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -774,9 +874,52 @@ namespace CodexLongxiaSwitcher
             Grid.SetRow(header, 0);
             page.Children.Add(header);
 
-            // 2. Unified API Key + Balance Card
-            Border keyCard = ThemeControls.CreateStudioCard(new Thickness(0, 0, 0, 12), new Thickness(16, 14, 16, 12));
+            // 2. Unified API Key + History + Group + Connectivity Card
+            Border keyCard = ThemeControls.CreateStudioCard(new Thickness(0, 0, 0, 11), new Thickness(16, 12, 16, 11));
             StackPanel keyCardStack = new StackPanel();
+
+            DockPanel keyMetaBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            _connTestBtn = ThemeControls.CreateCompactChipButton("⚡ 连通性测试");
+            _connTestBtn.ToolTip = "实测网关鉴权耗时 + 当前所选模型的流式首字响应延迟 (TTFT)";
+            _connTestBtn.Click += OnConnectivityTestClick;
+            DockPanel.SetDock(_connTestBtn, Dock.Right);
+
+            StackPanel historyLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            TextBlock histLbl = new TextBlock
+            {
+                Text = "历史记忆",
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            histLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+
+            _historyKeysCombo = new ComboBox
+            {
+                Width = 235,
+                FontSize = 12,
+                IsEnabled = false
+            };
+            _historyKeysCombo.SelectionChanged += OnHistoryKeySelectionChanged;
+
+            _copyKeyBtn = ThemeControls.CreateCompactChipButton("复制 Key");
+            _copyKeyBtn.Margin = new Thickness(6, 0, 0, 0);
+            _copyKeyBtn.Click += OnCopyTypedKeyClick;
+
+            _removeHistoryKeyBtn = ThemeControls.CreateCompactChipButton("忘却");
+            _removeHistoryKeyBtn.Margin = new Thickness(5, 0, 0, 0);
+            _removeHistoryKeyBtn.ToolTip = "从本地加密记忆中移除当前密钥记录";
+            _removeHistoryKeyBtn.IsEnabled = false;
+            _removeHistoryKeyBtn.Click += OnRemoveHistoryKeyClick;
+
+            historyLeft.Children.Add(histLbl);
+            historyLeft.Children.Add(_historyKeysCombo);
+            historyLeft.Children.Add(_copyKeyBtn);
+            historyLeft.Children.Add(_removeHistoryKeyBtn);
+
+            keyMetaBar.Children.Add(_connTestBtn);
+            keyMetaBar.Children.Add(historyLeft);
+            keyCardStack.Children.Add(keyMetaBar);
 
             Grid keyInputRow = new Grid();
             keyInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -849,11 +992,58 @@ namespace CodexLongxiaSwitcher
             keyCardStack.Children.Add(keyDiv);
 
             DockPanel balRow = new DockPanel();
-            _goRechargeMiniBtn = ThemeControls.CreateCompactChipButton("去充值 / 一键取 Key →");
-            _goRechargeMiniBtn.Click += delegate { SwitchTab("recharge"); };
-            DockPanel.SetDock(_goRechargeMiniBtn, Dock.Right);
+            StackPanel rightKeyActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
 
-            StackPanel balLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _tab1GroupPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            TextBlock grpInlineLbl = new TextBlock
+            {
+                Text = "分组",
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            grpInlineLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            _tab1GroupCombo = new ComboBox { Width = 150, FontSize = 11.5 };
+            _tab1ApplyGroupBtn = ThemeControls.CreateCompactChipButton("切换分组");
+            _tab1ApplyGroupBtn.Margin = new Thickness(5, 0, 0, 0);
+            _tab1ApplyGroupBtn.Click += OnTab1ApplyGroupClick;
+            _tab1GroupPanel.Children.Add(grpInlineLbl);
+            _tab1GroupPanel.Children.Add(_tab1GroupCombo);
+            _tab1GroupPanel.Children.Add(_tab1ApplyGroupBtn);
+
+            _tab1LoginForGroupBtn = ThemeControls.CreateCompactChipButton("切换分组 (需登录)");
+            _tab1LoginForGroupBtn.ToolTip = "登录龙虾账户后可直接切换此 API Key 的上游分组";
+            _tab1LoginForGroupBtn.Click += delegate
+            {
+                SwitchTab("recharge");
+                _rechargeStatusText.Text = "请登录您的龙虾账户，登录成功后即可直接切换任意 API Key 的所属分组。";
+                _loginEmailBox.Focus();
+            };
+
+            _goRechargeMiniBtn = ThemeControls.CreateCompactChipButton("去充值 / 取 Key →");
+            _goRechargeMiniBtn.Margin = new Thickness(6, 0, 0, 0);
+            _goRechargeMiniBtn.Click += delegate { SwitchTab("recharge"); };
+
+            rightKeyActions.Children.Add(_tab1GroupPanel);
+            rightKeyActions.Children.Add(_tab1LoginForGroupBtn);
+            rightKeyActions.Children.Add(_goRechargeMiniBtn);
+            DockPanel.SetDock(rightKeyActions, Dock.Right);
+
+            StackPanel balLeft = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
             _balanceDot = new Ellipse
             {
                 Width = 6.5,
@@ -865,7 +1055,7 @@ namespace CodexLongxiaSwitcher
             _balanceText = new TextBlock
             {
                 Text = "尚未验证密钥 · 点击「确定 · 探测模型」将自动查询余额与可用模型",
-                FontSize = 12.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -873,7 +1063,7 @@ namespace CodexLongxiaSwitcher
             balLeft.Children.Add(_balanceDot);
             balLeft.Children.Add(_balanceText);
 
-            balRow.Children.Add(_goRechargeMiniBtn);
+            balRow.Children.Add(rightKeyActions);
             balRow.Children.Add(balLeft);
             keyCardStack.Children.Add(balRow);
 
@@ -1025,6 +1215,7 @@ namespace CodexLongxiaSwitcher
             defLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
 
             _defaultModelCombo = new ComboBox { IsEnabled = false };
+            _defaultModelCombo.SelectionChanged += OnDefaultModelSelectionChanged;
 
             _statusText = new TextBlock
             {
@@ -1111,7 +1302,7 @@ namespace CodexLongxiaSwitcher
             lTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
             TextBlock lNote = new TextBlock
             {
-                Text = "密码仅用于当次内存会话，绝不落盘存储",
+                Text = "密码绝不落盘 · 会话经 Windows DPAPI 本机加密记忆",
                 FontSize = 11.5,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1184,11 +1375,16 @@ namespace CodexLongxiaSwitcher
             StackPanel loggedStack = new StackPanel();
             DockPanel topProfRow = new DockPanel();
             StackPanel profBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _createKeyQuickBtn = ThemeControls.CreateCompactChipButton("+ 新建密钥");
+            _createKeyQuickBtn.ToolTip = "按下方所选分组一键创建新的 API Key";
+            _createKeyQuickBtn.Click += OnCreateNewAccountKeyClick;
             _refreshProfileBtn = ThemeControls.CreateCompactChipButton("刷新余额");
+            _refreshProfileBtn.Margin = new Thickness(6, 0, 0, 0);
             _refreshProfileBtn.Click += delegate { RefreshLoggedPortalAccount(true); };
             _logoutAccountBtn = ThemeControls.CreateCompactChipButton("退出");
             _logoutAccountBtn.Margin = new Thickness(6, 0, 0, 0);
             _logoutAccountBtn.Click += OnPortalLogoutClick;
+            profBtns.Children.Add(_createKeyQuickBtn);
             profBtns.Children.Add(_refreshProfileBtn);
             profBtns.Children.Add(_logoutAccountBtn);
             DockPanel.SetDock(profBtns, Dock.Right);
@@ -1243,6 +1439,7 @@ namespace CodexLongxiaSwitcher
             kpLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
 
             _accountKeysCombo = new ComboBox();
+            _accountKeysCombo.SelectionChanged += OnAccountKeySelectionChanged;
             _applyAccountKeyBtn = ThemeControls.CreatePrimaryButton("填入切号页并探测 →", new Thickness(16, 7.5, 16, 7.5));
             _applyAccountKeyBtn.Margin = new Thickness(10, 0, 0, 0);
             _applyAccountKeyBtn.Click += OnApplyAccountKeyToSwitcherClick;
@@ -1254,6 +1451,33 @@ namespace CodexLongxiaSwitcher
             keyPickRow.Children.Add(_accountKeysCombo);
             keyPickRow.Children.Add(_applyAccountKeyBtn);
             loggedStack.Children.Add(keyPickRow);
+
+            Grid groupSwitchRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            groupSwitchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            groupSwitchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            groupSwitchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock gsLabel = new TextBlock
+            {
+                Text = "所属分组",
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            gsLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+
+            _accountGroupCombo = new ComboBox();
+            _saveAccountGroupBtn = ThemeControls.CreateSecondaryButton("切换该 Key 分组", new Thickness(16, 7, 16, 7));
+            _saveAccountGroupBtn.Margin = new Thickness(10, 0, 0, 0);
+            _saveAccountGroupBtn.Click += OnSaveAccountKeyGroupClick;
+
+            Grid.SetColumn(gsLabel, 0);
+            Grid.SetColumn(_accountGroupCombo, 1);
+            Grid.SetColumn(_saveAccountGroupBtn, 2);
+            groupSwitchRow.Children.Add(gsLabel);
+            groupSwitchRow.Children.Add(_accountGroupCombo);
+            groupSwitchRow.Children.Add(_saveAccountGroupBtn);
+            loggedStack.Children.Add(groupSwitchRow);
 
             _accountInfoPanel.Child = loggedStack;
             acctWrap.Children.Add(_accountInfoPanel);
@@ -1673,6 +1897,7 @@ namespace CodexLongxiaSwitcher
             {
                 _statusText.Text = "密钥已修改，请重新点击「确定 · 探测模型」验证。";
             }
+            SyncTab1GroupBarVisual();
             UpdateSwitchButtonState();
         }
 
@@ -1789,25 +2014,28 @@ namespace CodexLongxiaSwitcher
 
         private void OnConfirmKeyClick(object sender, RoutedEventArgs e)
         {
-            ProbeKeyModelsAndBalance(GetTypedKey());
+            ProbeKeyModelsAndBalance(GetTypedKey(), false);
         }
 
-        private void ProbeKeyModelsAndBalance(string key)
+        private void ProbeKeyModelsAndBalance(string key, bool silentOnError = false)
         {
             if (_isBusy) return;
             key = (key ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(key))
             {
-                MessageBox.Show(this, "请先输入中转站 API Key。", "缺少 API Key", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (!silentOnError)
+                    MessageBox.Show(this, "请先输入中转站 API Key。", "缺少 API Key", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (key.Length < 8)
             {
-                MessageBox.Show(this, "API Key 长度不完整，请粘贴完整的密钥。", "Key 格式不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (!silentOnError)
+                    MessageBox.Show(this, "API Key 长度不完整，请粘贴完整的密钥。", "Key 格式不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             SetTypedKeyProgrammatically(key);
+            SyncTab1GroupBarVisual();
             SetBusy(true, "正在向中转站探测可用模型并同步余额…");
             _balanceText.Text = "正在自动同步账户余额与额度…";
             _balanceText.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
@@ -1843,15 +2071,20 @@ namespace CodexLongxiaSwitcher
                         _verifiedKey = string.Empty;
                         _statusText.Text = modelsRes.ErrorMessage;
                         UpdateSwitchButtonState();
-                        MessageBox.Show(this, modelsRes.ErrorMessage, "模型探测失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        if (!silentOnError)
+                        {
+                            MessageBox.Show(this, modelsRes.ErrorMessage, "模型探测失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        }
                         return;
                     }
 
                     _verifiedKey = key;
-                    PopulateModelChecklist(modelsRes.Data);
+                    PopulateModelChecklist(modelsRes.Data, key);
+                    RememberCurrentVerifiedKeyState(balanceRes.Ok ? balanceRes.Data : null);
+                    SyncTab1GroupBarVisual();
                     _statusText.Text = string.Format(
                         CultureInfo.InvariantCulture,
-                        "已探测 {0} 个可用模型 · 勾选后点击右下角「应用并登录 Codex」",
+                        "已探测 {0} 个可用模型 · 勾选记忆已同步，可随时「应用并登录 Codex」",
                         modelsRes.Data.Count);
                     UpdateSwitchButtonState();
                 });
@@ -1877,37 +2110,57 @@ namespace CodexLongxiaSwitcher
             });
         }
 
-        private void PopulateModelChecklist(List<string> models)
+        private void PopulateModelChecklist(List<string> models, string keyForMemory = null)
         {
             if (models == null) models = new List<string>();
-            _modelItems.Clear();
-            _modelCardMap.Clear();
-            _modelGrid.Children.Clear();
-            _modelEmptyState.Visibility = models.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            for (int i = 0; i < models.Count; i++)
+            SavedKeyEntry remembered = !string.IsNullOrEmpty(keyForMemory)
+                ? AppStateStore.FindKeyEntry(_appState, keyForMemory)
+                : null;
+            HashSet<string> rememberedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (remembered != null && remembered.SelectedModels != null)
             {
-                string slug = models[i];
-                ModelItemViewModel vm = new ModelItemViewModel
+                for (int r = 0; r < remembered.SelectedModels.Count; r++)
                 {
-                    Slug = slug,
-                    IsAuxModel = LongxiaApiClient.IsNonChatOrAuxModel(slug),
-                    TagText = LongxiaApiClient.GetModelBadge(slug),
-                    IsSelected = false
-                };
-                vm.PropertyChanged += OnModelItemCheckedChanged;
-                _modelItems.Add(vm);
+                    rememberedSet.Add(remembered.SelectedModels[r]);
+                }
+            }
 
-                Border card = CreateModelCardControl(vm);
-                _modelCardMap[slug] = card;
-                _modelGrid.Children.Add(card);
+            _updatingCheckStates = true;
+            try
+            {
+                _modelItems.Clear();
+                _modelCardMap.Clear();
+                _modelGrid.Children.Clear();
+                _modelEmptyState.Visibility = models.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                for (int i = 0; i < models.Count; i++)
+                {
+                    string slug = models[i];
+                    ModelItemViewModel vm = new ModelItemViewModel
+                    {
+                        Slug = slug,
+                        IsAuxModel = LongxiaApiClient.IsNonChatOrAuxModel(slug),
+                        TagText = LongxiaApiClient.GetModelBadge(slug),
+                        IsSelected = rememberedSet.Contains(slug)
+                    };
+                    vm.PropertyChanged += OnModelItemCheckedChanged;
+                    _modelItems.Add(vm);
+
+                    Border card = CreateModelCardControl(vm);
+                    _modelCardMap[slug] = card;
+                    _modelGrid.Children.Add(card);
+                }
+            }
+            finally
+            {
+                _updatingCheckStates = false;
             }
 
             _selectChatBtn.IsEnabled = _modelItems.Count > 0;
             _selectAllBtn.IsEnabled = _modelItems.Count > 0;
             _selectNoneBtn.IsEnabled = _modelItems.Count > 0;
             ApplyModelFilter();
-            RefreshSelectedModelsSummary();
+            RefreshSelectedModelsSummary(remembered != null ? remembered.DefaultModel : null);
         }
 
         private Border CreateModelCardControl(ModelItemViewModel vm)
@@ -2032,16 +2285,24 @@ namespace CodexLongxiaSwitcher
             {
                 _updatingCheckStates = false;
             }
-            RefreshSelectedModelsSummary();
+            RefreshSelectedModelsSummary(null);
+            RememberCurrentVerifiedKeyState(null);
         }
 
         private void OnModelItemCheckedChanged(object sender, PropertyChangedEventArgs e)
         {
             if (_updatingCheckStates) return;
-            RefreshSelectedModelsSummary();
+            RefreshSelectedModelsSummary(null);
+            RememberCurrentVerifiedKeyState(null);
         }
 
-        private void RefreshSelectedModelsSummary()
+        private void OnDefaultModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_updatingCheckStates) return;
+            RememberCurrentVerifiedKeyState(null);
+        }
+
+        private void RefreshSelectedModelsSummary(string preferredRememberedDefault = null)
         {
             List<string> selected = _modelItems.Where(m => m.IsSelected).Select(m => m.Slug).ToList();
             _checkedCountText.Text = string.Format(
@@ -2051,7 +2312,9 @@ namespace CodexLongxiaSwitcher
                 _modelItems.Count);
             _checkedCountText.SetResourceReference(TextBlock.ForegroundProperty, selected.Count > 0 ? "AccentCoral" : "TextMuted");
 
-            string prevDefault = _defaultModelCombo.SelectedItem as string;
+            string prevDefault = !string.IsNullOrEmpty(preferredRememberedDefault)
+                ? preferredRememberedDefault
+                : (_defaultModelCombo.SelectedItem as string);
             string currentCfgModel = CodexConfigEditor.ReadCurrentModel(System.IO.Path.Combine(_codexHome, "config.toml"));
 
             _defaultModelCombo.ItemsSource = selected;
@@ -2187,6 +2450,7 @@ namespace CodexLongxiaSwitcher
                     if (ok)
                     {
                         _currentModelText.Text = "当前模型：" + defaultModel;
+                        RememberCurrentVerifiedKeyState(null);
                         MessageBox.Show(this, msg, "切换成功", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                     else
@@ -2218,11 +2482,14 @@ namespace CodexLongxiaSwitcher
             {
                 ApiResult<PortalSession> res = LongxiaPortalClient.Login(email, pwd);
                 List<AccountApiKeyItem> keys = null;
+                List<UserGroupItem> groups = null;
                 PortalCheckoutInfo checkout = null;
                 if (res.Ok && !res.Data.Requires2FA)
                 {
                     ApiResult<List<AccountApiKeyItem>> kRes = LongxiaPortalClient.FetchUserKeys(res.Data.AccessToken);
                     if (kRes.Ok) keys = kRes.Data;
+                    ApiResult<List<UserGroupItem>> gRes = LongxiaPortalClient.FetchAvailableGroups(res.Data.AccessToken);
+                    if (gRes.Ok) groups = gRes.Data;
                     ApiResult<PortalCheckoutInfo> cRes = LongxiaPortalClient.FetchCheckoutInfo(res.Data.AccessToken);
                     if (cRes.Ok) checkout = cRes.Data;
                 }
@@ -2247,7 +2514,7 @@ namespace CodexLongxiaSwitcher
                     }
 
                     _loginPasswordBox.Password = string.Empty;
-                    ApplyLoggedPortalSession(res.Data, keys, checkout);
+                    ApplyLoggedPortalSession(res.Data, keys, groups, checkout);
                 });
             });
         }
@@ -2267,11 +2534,14 @@ namespace CodexLongxiaSwitcher
             {
                 ApiResult<PortalSession> res = LongxiaPortalClient.Login2FA(_pending2FaTempToken, code);
                 List<AccountApiKeyItem> keys = null;
+                List<UserGroupItem> groups = null;
                 PortalCheckoutInfo checkout = null;
                 if (res.Ok)
                 {
                     ApiResult<List<AccountApiKeyItem>> kRes = LongxiaPortalClient.FetchUserKeys(res.Data.AccessToken);
                     if (kRes.Ok) keys = kRes.Data;
+                    ApiResult<List<UserGroupItem>> gRes = LongxiaPortalClient.FetchAvailableGroups(res.Data.AccessToken);
+                    if (gRes.Ok) groups = gRes.Data;
                     ApiResult<PortalCheckoutInfo> cRes = LongxiaPortalClient.FetchCheckoutInfo(res.Data.AccessToken);
                     if (cRes.Ok) checkout = cRes.Data;
                 }
@@ -2289,12 +2559,16 @@ namespace CodexLongxiaSwitcher
                     _twoFaCodeBox.Text = string.Empty;
                     _twoFaPanel.Visibility = Visibility.Collapsed;
                     _loginPasswordBox.Password = string.Empty;
-                    ApplyLoggedPortalSession(res.Data, keys, checkout);
+                    ApplyLoggedPortalSession(res.Data, keys, groups, checkout);
                 });
             });
         }
 
-        private void ApplyLoggedPortalSession(PortalSession session, List<AccountApiKeyItem> keys, PortalCheckoutInfo checkout)
+        private void ApplyLoggedPortalSession(
+            PortalSession session,
+            List<AccountApiKeyItem> keys,
+            List<UserGroupItem> groups,
+            PortalCheckoutInfo checkout)
         {
             _portalSession = session;
             _loginFormPanel.Visibility = Visibility.Collapsed;
@@ -2303,19 +2577,16 @@ namespace CodexLongxiaSwitcher
             _accountEmailText.Text = string.IsNullOrWhiteSpace(session.Email) ? ("UID #" + session.UserId) : session.Email;
             _accountBalanceValueText.Text = string.Format(CultureInfo.InvariantCulture, "${0:F2}", session.Balance);
 
-            if (keys != null && keys.Count > 0)
+            if (_appState != null && !_skipStartupNetwork)
             {
-                _accountKeysCombo.ItemsSource = keys;
-                _accountKeysCombo.SelectedIndex = 0;
-                _accountKeysCombo.IsEnabled = true;
-                _applyAccountKeyBtn.IsEnabled = true;
+                if (!string.IsNullOrWhiteSpace(session.Email)) _appState.PortalEmail = session.Email;
+                _appState.PortalAccessToken = session.AccessToken ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(session.RefreshToken)) _appState.PortalRefreshToken = session.RefreshToken;
+                PersistStateBestEffort();
             }
-            else
-            {
-                _accountKeysCombo.ItemsSource = null;
-                _accountKeysCombo.IsEnabled = false;
-                _applyAccountKeyBtn.IsEnabled = false;
-            }
+
+            UpdateAvailableGroupsBinding(groups);
+            UpdateAccountKeysBinding(keys, null);
 
             if (checkout != null)
             {
@@ -2342,9 +2613,10 @@ namespace CodexLongxiaSwitcher
                 _wxpayMethodCard.Opacity = 1.0;
             }
 
+            SyncTab1GroupBarVisual();
             _rechargeStatusText.Text = _balanceDisabled
-                ? "账户已连接（当前暂未开放余额直充，可使用卡密兑换或一键提取 API Key）。"
-                : "账户已连接 · 选择档位即可拉起扫码支付，或一键将 API Key 填入切号页。";
+                ? "账户已连接（可自由切换密钥分组、使用卡密兑换或一键提取 API Key）。"
+                : "账户已连接 · 支持切换任意 Key 所属分组、发起扫码充值，或一键将 Key 填入切号页。";
         }
 
         private bool IsAuthExpiredError(string errorCode)
@@ -2361,10 +2633,20 @@ namespace CodexLongxiaSwitcher
             StopOrderPolling();
             _portalSession = null;
             _activeOrder = null;
+            _accountKeys.Clear();
+            _availableGroups.Clear();
+            if (_appState != null && !_skipStartupNetwork)
+            {
+                _appState.PortalAccessToken = string.Empty;
+                _appState.PortalRefreshToken = string.Empty;
+                PersistStateBestEffort();
+            }
             _activeOrderCard.Visibility = Visibility.Collapsed;
             _accountInfoPanel.Visibility = Visibility.Collapsed;
             _loginFormPanel.Visibility = Visibility.Visible;
             _accountKeysCombo.ItemsSource = null;
+            _accountGroupCombo.ItemsSource = null;
+            SyncTab1GroupBarVisual();
             _rechargeStatusText.Text = "登录会话已过期，请重新登录。";
             MessageBox.Show(this, string.IsNullOrWhiteSpace(detail) ? "龙虾账户登录已过期，请重新登录。" : detail, "登录已过期", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -2373,10 +2655,15 @@ namespace CodexLongxiaSwitcher
         {
             if (_portalSession == null || string.IsNullOrEmpty(_portalSession.AccessToken)) return;
             string token = _portalSession.AccessToken;
+            long? keepKeyId = (_accountKeysCombo.SelectedItem as AccountApiKeyItem) != null
+                ? (long?)((AccountApiKeyItem)_accountKeysCombo.SelectedItem).Id
+                : null;
+
             Task.Run(delegate
             {
                 ApiResult<PortalSession> prof = LongxiaPortalClient.FetchProfile(token);
                 ApiResult<List<AccountApiKeyItem>> keys = LongxiaPortalClient.FetchUserKeys(token);
+                ApiResult<List<UserGroupItem>> groups = LongxiaPortalClient.FetchAvailableGroups(token);
                 RunOnUi(delegate
                 {
                     if (!prof.Ok && IsAuthExpiredError(prof.ErrorCode))
@@ -2390,16 +2677,12 @@ namespace CodexLongxiaSwitcher
                         _accountBalanceValueText.Text = string.Format(CultureInfo.InvariantCulture, "${0:F2}", prof.Data.Balance);
                         if (announce)
                         {
-                            _rechargeStatusText.Text = string.Format(CultureInfo.InvariantCulture, "余额已更新：当前可用余额 ${0:F2}。", prof.Data.Balance);
+                            _rechargeStatusText.Text = string.Format(CultureInfo.InvariantCulture, "余额与密钥列表已刷新：当前可用余额 ${0:F2}。", prof.Data.Balance);
                         }
                     }
-                    if (keys.Ok && keys.Data.Count > 0)
-                    {
-                        _accountKeysCombo.ItemsSource = keys.Data;
-                        if (_accountKeysCombo.SelectedIndex < 0) _accountKeysCombo.SelectedIndex = 0;
-                        _accountKeysCombo.IsEnabled = true;
-                        _applyAccountKeyBtn.IsEnabled = true;
-                    }
+                    if (groups.Ok) UpdateAvailableGroupsBinding(groups.Data);
+                    if (keys.Ok) UpdateAccountKeysBinding(keys.Data, keepKeyId);
+                    SyncTab1GroupBarVisual();
                 });
             });
             RefreshVerifiedKeyBalanceSilently();
@@ -2407,9 +2690,22 @@ namespace CodexLongxiaSwitcher
 
         private void OnPortalLogoutClick(object sender, RoutedEventArgs e)
         {
+            string oldRefresh = _portalSession != null ? _portalSession.RefreshToken : (_appState != null ? _appState.PortalRefreshToken : null);
+            if (!string.IsNullOrWhiteSpace(oldRefresh))
+            {
+                Task.Run(delegate { LongxiaPortalClient.LogoutBestEffort(oldRefresh); });
+            }
             StopOrderPolling();
             _portalSession = null;
             _activeOrder = null;
+            _accountKeys.Clear();
+            _availableGroups.Clear();
+            if (_appState != null && !_skipStartupNetwork)
+            {
+                _appState.PortalAccessToken = string.Empty;
+                _appState.PortalRefreshToken = string.Empty;
+                PersistStateBestEffort();
+            }
             _balanceDisabled = false;
             _alipayAvailable = true;
             _wxpayAvailable = true;
@@ -2419,6 +2715,8 @@ namespace CodexLongxiaSwitcher
             _accountInfoPanel.Visibility = Visibility.Collapsed;
             _loginFormPanel.Visibility = Visibility.Visible;
             _accountKeysCombo.ItemsSource = null;
+            _accountGroupCombo.ItemsSource = null;
+            SyncTab1GroupBarVisual();
             _rechargeStatusText.Text = "已退出当前账户会话。";
         }
 
@@ -2431,7 +2729,7 @@ namespace CodexLongxiaSwitcher
                 return;
             }
             SwitchTab("switch");
-            ProbeKeyModelsAndBalance(selected.Key);
+            ProbeKeyModelsAndBalance(selected.Key, false);
         }
 
         private void OnCreateRechargeOrderClick(object sender, RoutedEventArgs e)
@@ -2733,6 +3031,656 @@ namespace CodexLongxiaSwitcher
             return uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp;
         }
 
+        // ==================== v3.5 MEMORY, GROUP SWITCH, CONNECTIVITY & AUTO-UPDATE ====================
+
+        private void InitializeFromPersistedState()
+        {
+            RefreshHistoryKeysCombo();
+            if (_appState != null && !string.IsNullOrWhiteSpace(_appState.PortalEmail))
+            {
+                _loginEmailBox.Text = _appState.PortalEmail;
+            }
+
+            if (_skipStartupNetwork)
+            {
+                return;
+            }
+
+            RefreshCodexDetection(false);
+
+            if (_appState != null && !string.IsNullOrWhiteSpace(_appState.ActiveKey))
+            {
+                string savedKey = _appState.ActiveKey.Trim();
+                SetTypedKeyProgrammatically(savedKey);
+                SavedKeyEntry entry = AppStateStore.FindKeyEntry(_appState, savedKey);
+                if (entry != null && !string.IsNullOrWhiteSpace(entry.LastBalanceText))
+                {
+                    _balanceDot.Fill = ThemeControls.Brush("#10B981");
+                    _balanceText.Text = entry.LastBalanceText + "（正在后台刷新…）";
+                }
+                ProbeKeyModelsAndBalance(savedKey, true);
+            }
+
+            if (_appState != null && _appState.RememberPortalLogin &&
+                (!string.IsNullOrWhiteSpace(_appState.PortalAccessToken) || !string.IsNullOrWhiteSpace(_appState.PortalRefreshToken)))
+            {
+                RestorePortalSessionOnStartupAsync(_appState.PortalAccessToken, _appState.PortalRefreshToken);
+            }
+
+            CheckForUpdateOnStartupSilently();
+        }
+
+        private void PersistStateBestEffort()
+        {
+            if (_appState == null || _skipStartupNetwork) return;
+            AppStateStore.Save(_appState);
+        }
+
+        private void RememberCurrentVerifiedKeyState(string balanceOverride)
+        {
+            if (_appState == null || _skipStartupNetwork || string.IsNullOrWhiteSpace(_verifiedKey)) return;
+            List<string> checkedModels = _modelItems.Where(m => m.IsSelected).Select(m => m.Slug).ToList();
+            string defModel = _defaultModelCombo.SelectedItem as string;
+            AccountApiKeyItem matchedAcctKey = FindAccountKeyBySecret(_verifiedKey);
+            string nameHint = matchedAcctKey != null ? matchedAcctKey.Name : null;
+
+            AppStateStore.UpsertKeyEntry(_appState, _verifiedKey, nameHint, checkedModels, defModel, balanceOverride);
+            PersistStateBestEffort();
+            RefreshHistoryKeysCombo();
+        }
+
+        private void RefreshHistoryKeysCombo()
+        {
+            if (_historyKeysCombo == null || _appState == null) return;
+            _syncingHistoryCombo = true;
+            try
+            {
+                List<SavedKeyEntry> snapshot = new List<SavedKeyEntry>(_appState.SavedKeys);
+                _historyKeysCombo.ItemsSource = snapshot;
+                _historyKeysCombo.IsEnabled = snapshot.Count > 0 && !_isBusy;
+
+                string current = GetTypedKey();
+                SavedKeyEntry match = null;
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    if (string.Equals(snapshot[i].PlainKey, current, StringComparison.Ordinal))
+                    {
+                        match = snapshot[i];
+                        break;
+                    }
+                }
+                _historyKeysCombo.SelectedItem = match;
+                _removeHistoryKeyBtn.IsEnabled = (match != null || snapshot.Count > 0) && !_isBusy;
+            }
+            finally
+            {
+                _syncingHistoryCombo = false;
+            }
+        }
+
+        private void OnHistoryKeySelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingHistoryCombo || _isBusy) return;
+            SavedKeyEntry entry = _historyKeysCombo.SelectedItem as SavedKeyEntry;
+            if (entry == null || string.IsNullOrWhiteSpace(entry.PlainKey)) return;
+            if (string.Equals(entry.PlainKey.Trim(), _verifiedKey, StringComparison.Ordinal)) return;
+
+            ProbeKeyModelsAndBalance(entry.PlainKey, false);
+        }
+
+        private void OnCopyTypedKeyClick(object sender, RoutedEventArgs e)
+        {
+            string k = GetTypedKey();
+            if (string.IsNullOrWhiteSpace(k))
+            {
+                _statusText.Text = "当前输入框为空，暂无可复制的 API Key。";
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(k);
+                _statusText.Text = "已复制当前 API Key（" + AppStateStore.MaskKey(k) + "）到剪贴板。";
+            }
+            catch { }
+        }
+
+        private void OnRemoveHistoryKeyClick(object sender, RoutedEventArgs e)
+        {
+            if (_appState == null) return;
+            SavedKeyEntry target = _historyKeysCombo.SelectedItem as SavedKeyEntry;
+            string keyToRemove = target != null ? target.PlainKey : GetTypedKey();
+            if (string.IsNullOrWhiteSpace(keyToRemove)) return;
+
+            AppStateStore.RemoveKeyEntry(_appState, keyToRemove);
+            PersistStateBestEffort();
+            OnClearKeyClick(sender, e);
+            RefreshHistoryKeysCombo();
+            _statusText.Text = "已从本地加密记忆中忘却该密钥记录。";
+        }
+
+        private void OnConnectivityTestClick(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy) return;
+            string key = GetTypedKey();
+            if (string.IsNullOrWhiteSpace(key) || key.Length < 8)
+            {
+                MessageBox.Show(this, "请先粘贴或选择需要测试的 API Key。", "缺少 API Key", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string targetModel = (_defaultModelCombo.SelectedItem as string);
+            if (string.IsNullOrWhiteSpace(targetModel))
+            {
+                ModelItemViewModel firstChecked = _modelItems.FirstOrDefault(m => m.IsSelected && !m.IsAuxModel);
+                if (firstChecked != null) targetModel = firstChecked.Slug;
+            }
+
+            SetBusy(true, "正在执行网关鉴权与真实流式首字延迟 (TTFT) 连通性测试…");
+            _balanceDot.Fill = ThemeControls.Brush("#F59E0B");
+            _balanceText.Text = "正在实测节点网关与模型流式响应速度…";
+            _balanceText.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+
+            Task.Run(delegate
+            {
+                ConnectivityTestResult testRes = LongxiaApiClient.RunConnectivityTest(key, targetModel);
+                RunOnUi(delegate
+                {
+                    SetBusy(false, null);
+                    if (testRes.FullPass)
+                    {
+                        _balanceDot.Fill = ThemeControls.Brush("#10B981");
+                        _balanceText.Text = testRes.SummaryText;
+                        _balanceText.SetResourceReference(TextBlock.ForegroundProperty, "SuccessText");
+                        _statusText.Text = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "测速通过 · 网关 {0}ms / {1} 首字 {2}ms（总耗时 {3}ms）",
+                            testRes.GatewayMs,
+                            testRes.TestedModel,
+                            testRes.FirstByteMs,
+                            testRes.TotalMs);
+                    }
+                    else
+                    {
+                        _balanceDot.Fill = ThemeControls.Brush("#EF4444");
+                        _balanceText.Text = testRes.SummaryText;
+                        _balanceText.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+                        _statusText.Text = testRes.SummaryText;
+                        MessageBox.Show(
+                            this,
+                            string.Format(
+                                CultureInfo.InvariantCulture,
+                                "网关连接：{0}（{1}ms，可用模型 {2} 个）\n测试模型：{3}\n异常原因：{4}",
+                                testRes.GatewayOk ? "正常" : "失败",
+                                testRes.GatewayMs,
+                                testRes.ModelCount,
+                                string.IsNullOrEmpty(testRes.TestedModel) ? "未探测到模型" : testRes.TestedModel,
+                                testRes.ErrorDetail ?? "未知错误"),
+                            "连通性测试未完全通过",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                });
+            });
+        }
+
+        private void RestorePortalSessionOnStartupAsync(string savedAccess, string savedRefresh)
+        {
+            Task.Run(delegate
+            {
+                string activeAccess = savedAccess;
+                string activeRefresh = savedRefresh;
+                ApiResult<PortalSession> prof = !string.IsNullOrWhiteSpace(activeAccess)
+                    ? LongxiaPortalClient.FetchProfile(activeAccess)
+                    : ApiResult<PortalSession>.Fail("无缓存令牌", "HTTP_401");
+
+                if (!prof.Ok && IsAuthExpiredError(prof.ErrorCode) && !string.IsNullOrWhiteSpace(activeRefresh))
+                {
+                    ApiResult<PortalSession> renewed = LongxiaPortalClient.RefreshSession(activeRefresh);
+                    if (renewed.Ok)
+                    {
+                        activeAccess = renewed.Data.AccessToken;
+                        activeRefresh = renewed.Data.RefreshToken;
+                        prof = LongxiaPortalClient.FetchProfile(activeAccess);
+                    }
+                }
+
+                if (!prof.Ok)
+                {
+                    RunOnUi(delegate
+                    {
+                        if (_appState != null)
+                        {
+                            _appState.PortalAccessToken = string.Empty;
+                            _appState.PortalRefreshToken = string.Empty;
+                            PersistStateBestEffort();
+                        }
+                    });
+                    return;
+                }
+
+                prof.Data.AccessToken = activeAccess;
+                prof.Data.RefreshToken = activeRefresh;
+
+                ApiResult<List<AccountApiKeyItem>> kRes = LongxiaPortalClient.FetchUserKeys(activeAccess);
+                ApiResult<List<UserGroupItem>> gRes = LongxiaPortalClient.FetchAvailableGroups(activeAccess);
+                ApiResult<PortalCheckoutInfo> cRes = LongxiaPortalClient.FetchCheckoutInfo(activeAccess);
+
+                RunOnUi(delegate
+                {
+                    ApplyLoggedPortalSession(
+                        prof.Data,
+                        kRes.Ok ? kRes.Data : null,
+                        gRes.Ok ? gRes.Data : null,
+                        cRes.Ok ? cRes.Data : null);
+                });
+            });
+        }
+
+        private void UpdateAvailableGroupsBinding(List<UserGroupItem> groups)
+        {
+            _availableGroups = groups != null ? new List<UserGroupItem>(groups) : new List<UserGroupItem>();
+            _accountGroupCombo.ItemsSource = _availableGroups;
+            _accountGroupCombo.IsEnabled = _availableGroups.Count > 0 && !_isBusy;
+            _saveAccountGroupBtn.IsEnabled = _availableGroups.Count > 0 && _accountKeys.Count > 0 && !_isBusy;
+
+            _tab1GroupCombo.ItemsSource = _availableGroups;
+            if (_availableGroups.Count > 0 && _accountGroupCombo.SelectedIndex < 0)
+            {
+                _accountGroupCombo.SelectedIndex = 0;
+            }
+            SyncSelectedAccountKeyGroupDropdown();
+        }
+
+        private void UpdateAccountKeysBinding(List<AccountApiKeyItem> keys, long? keepSelectedKeyId)
+        {
+            _accountKeys = keys != null ? new List<AccountApiKeyItem>(keys) : new List<AccountApiKeyItem>();
+            if (_accountKeys.Count > 0)
+            {
+                _accountKeysCombo.ItemsSource = _accountKeys;
+                int idx = 0;
+                if (keepSelectedKeyId.HasValue)
+                {
+                    for (int i = 0; i < _accountKeys.Count; i++)
+                    {
+                        if (_accountKeys[i].Id == keepSelectedKeyId.Value)
+                        {
+                            idx = i;
+                            break;
+                        }
+                    }
+                }
+                _accountKeysCombo.SelectedIndex = idx;
+                _accountKeysCombo.IsEnabled = !_isBusy;
+                _applyAccountKeyBtn.IsEnabled = !_isBusy;
+                _saveAccountGroupBtn.IsEnabled = _availableGroups.Count > 0 && !_isBusy;
+            }
+            else
+            {
+                _accountKeysCombo.ItemsSource = null;
+                _accountKeysCombo.IsEnabled = false;
+                _applyAccountKeyBtn.IsEnabled = false;
+                _saveAccountGroupBtn.IsEnabled = false;
+            }
+            SyncSelectedAccountKeyGroupDropdown();
+        }
+
+        private void OnAccountKeySelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            SyncSelectedAccountKeyGroupDropdown();
+        }
+
+        private void SyncSelectedAccountKeyGroupDropdown()
+        {
+            AccountApiKeyItem selectedKey = _accountKeysCombo.SelectedItem as AccountApiKeyItem;
+            if (selectedKey == null || !selectedKey.GroupId.HasValue || _availableGroups.Count == 0) return;
+
+            for (int i = 0; i < _availableGroups.Count; i++)
+            {
+                if (_availableGroups[i].Id == selectedKey.GroupId.Value)
+                {
+                    _accountGroupCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+
+        private AccountApiKeyItem FindAccountKeyBySecret(string rawKey)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey) || _accountKeys == null) return null;
+            string clean = rawKey.Trim();
+            for (int i = 0; i < _accountKeys.Count; i++)
+            {
+                if (string.Equals(_accountKeys[i].Key, clean, StringComparison.Ordinal))
+                {
+                    return _accountKeys[i];
+                }
+            }
+            return null;
+        }
+
+        private void SyncTab1GroupBarVisual()
+        {
+            if (_tab1GroupPanel == null || _tab1LoginForGroupBtn == null) return;
+            bool loggedIn = (_portalSession != null && !string.IsNullOrEmpty(_portalSession.AccessToken));
+            if (!loggedIn)
+            {
+                _tab1GroupPanel.Visibility = Visibility.Collapsed;
+                _tab1LoginForGroupBtn.Visibility = Visibility.Visible;
+                return;
+            }
+
+            _tab1LoginForGroupBtn.Visibility = Visibility.Collapsed;
+            AccountApiKeyItem matched = FindAccountKeyBySecret(GetTypedKey());
+            if (matched != null && _availableGroups.Count > 0)
+            {
+                _tab1GroupPanel.Visibility = Visibility.Visible;
+                if (matched.GroupId.HasValue)
+                {
+                    for (int i = 0; i < _availableGroups.Count; i++)
+                    {
+                        if (_availableGroups[i].Id == matched.GroupId.Value)
+                        {
+                            _tab1GroupCombo.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+                else if (_tab1GroupCombo.SelectedIndex < 0)
+                {
+                    _tab1GroupCombo.SelectedIndex = 0;
+                }
+            }
+            else
+            {
+                _tab1GroupPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void OnTab1ApplyGroupClick(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy || _portalSession == null) return;
+            AccountApiKeyItem matched = FindAccountKeyBySecret(GetTypedKey());
+            UserGroupItem targetGroup = _tab1GroupCombo.SelectedItem as UserGroupItem;
+            if (matched == null || targetGroup == null)
+            {
+                SwitchTab("recharge");
+                return;
+            }
+            ExecuteKeyGroupSwitch(matched, targetGroup, true);
+        }
+
+        private void OnSaveAccountKeyGroupClick(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy || _portalSession == null) return;
+            AccountApiKeyItem selectedKey = _accountKeysCombo.SelectedItem as AccountApiKeyItem;
+            UserGroupItem targetGroup = _accountGroupCombo.SelectedItem as UserGroupItem;
+            if (selectedKey == null || targetGroup == null)
+            {
+                MessageBox.Show(this, "请先选择需要调整的 API Key 与目标分组。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            ExecuteKeyGroupSwitch(selectedKey, targetGroup, false);
+        }
+
+        private void ExecuteKeyGroupSwitch(AccountApiKeyItem keyItem, UserGroupItem targetGroup, bool triggeredFromTab1)
+        {
+            string token = _portalSession.AccessToken;
+            long keyId = keyItem.Id;
+            long groupId = targetGroup.Id;
+            string groupName = targetGroup.Name;
+
+            SetBusy(true, triggeredFromTab1 ? ("正在将当前密钥切换至分组「" + groupName + "」…") : null);
+            if (!triggeredFromTab1)
+            {
+                _rechargeStatusText.Text = "正在切换密钥「" + keyItem.Name + "」至分组「" + groupName + "」…";
+            }
+
+            Task.Run(delegate
+            {
+                ApiResult<AccountApiKeyItem> upd = LongxiaPortalClient.UpdateKeyGroup(token, keyId, groupId);
+                ApiResult<List<AccountApiKeyItem>> refreshedKeys = upd.Ok
+                    ? LongxiaPortalClient.FetchUserKeys(token)
+                    : null;
+
+                RunOnUi(delegate
+                {
+                    SetBusy(false, null);
+                    if (!upd.Ok)
+                    {
+                        if (IsAuthExpiredError(upd.ErrorCode))
+                        {
+                            HandlePortalSessionExpired(upd.ErrorMessage);
+                            return;
+                        }
+                        string errMsg = "切换分组失败：" + upd.ErrorMessage;
+                        if (triggeredFromTab1) _statusText.Text = errMsg;
+                        else _rechargeStatusText.Text = errMsg;
+                        MessageBox.Show(this, upd.ErrorMessage, "切换分组失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    if (refreshedKeys != null && refreshedKeys.Ok)
+                    {
+                        UpdateAccountKeysBinding(refreshedKeys.Data, keyId);
+                    }
+                    else
+                    {
+                        keyItem.GroupId = groupId;
+                        keyItem.GroupName = groupName;
+                        UpdateAccountKeysBinding(_accountKeys, keyId);
+                    }
+                    SyncTab1GroupBarVisual();
+
+                    string okNotice = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "已将密钥「{0}」切换至分组「{1}」。",
+                        string.IsNullOrWhiteSpace(keyItem.Name) ? AppStateStore.MaskKey(keyItem.Key) : keyItem.Name,
+                        groupName);
+                    _rechargeStatusText.Text = okNotice;
+
+                    if (string.Equals(keyItem.Key, GetTypedKey(), StringComparison.Ordinal))
+                    {
+                        _statusText.Text = okNotice + " 正在刷新该分组下的可用模型…";
+                        ProbeKeyModelsAndBalance(keyItem.Key, true);
+                    }
+                    else if (!triggeredFromTab1)
+                    {
+                        MessageBox.Show(this, okNotice, "分组已切换", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                });
+            });
+        }
+
+        private void OnCreateNewAccountKeyClick(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy || _portalSession == null) return;
+            UserGroupItem grp = _accountGroupCombo.SelectedItem as UserGroupItem;
+            if (grp == null && _availableGroups.Count > 0) grp = _availableGroups[0];
+            if (grp == null)
+            {
+                MessageBox.Show(this, "当前账户暂无可绑定的可用分组，请先兑换套餐或联系管理员。", "暂无可用分组", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string token = _portalSession.AccessToken;
+            long groupId = grp.Id;
+            string groupName = grp.Name;
+            string autoName = "Codex助手-" + DateTime.Now.ToString("MMdd-HHmm", CultureInfo.InvariantCulture);
+
+            SetBusy(true, null);
+            _rechargeStatusText.Text = "正在为您创建绑定「" + groupName + "」分组的新密钥…";
+
+            Task.Run(delegate
+            {
+                ApiResult<AccountApiKeyItem> created = LongxiaPortalClient.CreateUserApiKey(token, autoName, groupId);
+                ApiResult<List<AccountApiKeyItem>> refreshed = created.Ok
+                    ? LongxiaPortalClient.FetchUserKeys(token)
+                    : null;
+
+                RunOnUi(delegate
+                {
+                    SetBusy(false, null);
+                    if (!created.Ok)
+                    {
+                        if (IsAuthExpiredError(created.ErrorCode))
+                        {
+                            HandlePortalSessionExpired(created.ErrorMessage);
+                            return;
+                        }
+                        _rechargeStatusText.Text = "新建密钥失败：" + created.ErrorMessage;
+                        MessageBox.Show(this, created.ErrorMessage, "新建密钥失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    if (refreshed != null && refreshed.Ok)
+                    {
+                        UpdateAccountKeysBinding(refreshed.Data, created.Data.Id);
+                    }
+
+                    try { Clipboard.SetText(created.Data.Key); } catch { }
+                    _rechargeStatusText.Text = "已新建密钥「" + created.Data.Name + "」（分组：" + groupName + "）并复制，正在填入切号页探测…";
+                    SwitchTab("switch");
+                    ProbeKeyModelsAndBalance(created.Data.Key, false);
+                });
+            });
+        }
+
+        private void OnOpenCodexDirClick(object sender, MouseButtonEventArgs e)
+        {
+            try
+            {
+                if (!Directory.Exists(_codexHome)) Directory.CreateDirectory(_codexHome);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _codexHome + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "打开目录失败：" + ex.Message, "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void CheckForUpdateOnStartupSilently()
+        {
+            Task.Run(delegate
+            {
+                ApiResult<UpdateManifestInfo> res = AppAutoUpdater.CheckForUpdate();
+                if (res.Ok && res.Data != null && res.Data.HasNewerVersion)
+                {
+                    RunOnUi(delegate
+                    {
+                        ApplyUpdateAvailableVisual(res.Data);
+                    });
+                }
+            });
+        }
+
+        private void ApplyUpdateAvailableVisual(UpdateManifestInfo info)
+        {
+            _latestUpdateInfo = info;
+            if (_updateBannerPill == null || info == null) return;
+            if (info.HasNewerVersion)
+            {
+                _updateBannerPill.SetResourceReference(Border.BackgroundProperty, "AccentSoftBg");
+                _updateBannerPill.SetResourceReference(Border.BorderBrushProperty, "AccentSoftBorder");
+                _updateBannerIcon.SetResourceReference(Shape.FillProperty, "AccentCoral");
+                _updateBannerText.Text = "升至 " + info.DisplayVersion;
+                _updateBannerText.FontWeight = FontWeights.SemiBold;
+                _updateBannerText.SetResourceReference(TextBlock.ForegroundProperty, "AccentCoral");
+                _updateBannerPill.ToolTip = "发现新版本 " + info.DisplayVersion + "，点击免重装自动升级重启";
+            }
+        }
+
+        private void OnCheckUpdateClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_isBusy) return;
+
+            if (_latestUpdateInfo != null && _latestUpdateInfo.HasNewerVersion)
+            {
+                PromptAndRunSelfUpdate(_latestUpdateInfo);
+                return;
+            }
+
+            _updateBannerText.Text = "检测中…";
+            Task.Run(delegate
+            {
+                ApiResult<UpdateManifestInfo> res = AppAutoUpdater.CheckForUpdate();
+                RunOnUi(delegate
+                {
+                    if (!res.Ok)
+                    {
+                        _updateBannerText.Text = "检查更新";
+                        MessageBox.Show(this, res.ErrorMessage, "检查更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+
+                    _latestUpdateInfo = res.Data;
+                    if (res.Data.HasNewerVersion)
+                    {
+                        ApplyUpdateAvailableVisual(res.Data);
+                        PromptAndRunSelfUpdate(res.Data);
+                    }
+                    else
+                    {
+                        _updateBannerText.Text = "已是最新";
+                        _statusText.Text = "当前客户端已是最新版本（" + Constants.AppVersion + "），无需重新下载。";
+                        MessageBox.Show(
+                            this,
+                            "当前运行的龙虾助手已是最新版本（" + Constants.AppVersion + "），无需重新下载。",
+                            "已是最新版本",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    }
+                });
+            });
+        }
+
+        private void PromptAndRunSelfUpdate(UpdateManifestInfo info)
+        {
+            string logText = string.IsNullOrWhiteSpace(info.Changelog)
+                ? "优化交互体验与稳定性。"
+                : info.Changelog.Trim();
+            MessageBoxResult choice = MessageBox.Show(
+                this,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "检测到新版本 {0}（当前版本 {1}）：\n\n{2}\n\n是否立即自动下载并无感热更新重启？（本地记忆与 Codex 配置将完整保留）",
+                    info.DisplayVersion,
+                    Constants.AppVersion,
+                    logText),
+                "发现新版本 · 一键热更新",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (choice != MessageBoxResult.Yes) return;
+
+            SetBusy(true, "正在高速下载新版本 " + info.DisplayVersion + " 并校验 SHA-256 签名…");
+            _updateBannerText.Text = "下载中…";
+
+            Task.Run(delegate
+            {
+                string stagedPath;
+                ApiResult<string> dl = AppAutoUpdater.DownloadVerifyAndStageUpdate(info, out stagedPath);
+                RunOnUi(delegate
+                {
+                    if (!dl.Ok)
+                    {
+                        SetBusy(false, "自动更新未完成");
+                        ApplyUpdateAvailableVisual(info);
+                        MessageBox.Show(this, dl.ErrorMessage, "更新下载失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    bool launched = AppAutoUpdater.LaunchSelfSwapAndRestart(stagedPath);
+                    if (!launched)
+                    {
+                        SetBusy(false, "启动更新替换器失败");
+                        MessageBox.Show(this, "无法启动热替换脚本，请检查系统权限或稍后重试。", "更新失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    Application.Current.Shutdown();
+                });
+            });
+        }
+
         // ==================== SHARED HELPERS ====================
 
         private void SetBusy(bool busy, string switchStatusMessage)
@@ -2740,6 +3688,10 @@ namespace CodexLongxiaSwitcher
             _isBusy = busy;
             _confirmKeyBtn.IsEnabled = !busy;
             _clearKeyBtn.IsEnabled = !busy;
+            if (_connTestBtn != null) _connTestBtn.IsEnabled = !busy;
+            if (_historyKeysCombo != null && _appState != null) _historyKeysCombo.IsEnabled = !busy && _appState.SavedKeys.Count > 0;
+            if (_removeHistoryKeyBtn != null && _appState != null) _removeHistoryKeyBtn.IsEnabled = !busy && _appState.SavedKeys.Count > 0;
+            if (_tab1ApplyGroupBtn != null) _tab1ApplyGroupBtn.IsEnabled = !busy;
             _refreshCodexBtn.IsEnabled = !busy;
             _installCodexBtn.IsEnabled = !busy;
             _selectChatBtn.IsEnabled = !busy && _modelItems.Count > 0;
@@ -2751,6 +3703,11 @@ namespace CodexLongxiaSwitcher
             if (_twoFaSubmitBtn != null) _twoFaSubmitBtn.IsEnabled = !busy;
             if (_createOrderBtn != null) _createOrderBtn.IsEnabled = !busy;
             if (_redeemBtn != null) _redeemBtn.IsEnabled = !busy;
+            if (_accountKeysCombo != null) _accountKeysCombo.IsEnabled = !busy && _accountKeys.Count > 0;
+            if (_applyAccountKeyBtn != null) _applyAccountKeyBtn.IsEnabled = !busy && _accountKeys.Count > 0;
+            if (_accountGroupCombo != null) _accountGroupCombo.IsEnabled = !busy && _availableGroups.Count > 0;
+            if (_saveAccountGroupBtn != null) _saveAccountGroupBtn.IsEnabled = !busy && _availableGroups.Count > 0 && _accountKeys.Count > 0;
+            if (_createKeyQuickBtn != null) _createKeyQuickBtn.IsEnabled = !busy;
 
             UpdateSwitchButtonState();
 
@@ -3024,6 +3981,45 @@ namespace CodexLongxiaSwitcher
                 finally
                 {
                     try { Directory.Delete(tempHome, true); } catch { }
+                }
+            });
+
+            // Suite 8: v3.5 DPAPI Encrypted Memory, Key Group Parser & Auto-Updater Version/SHA256
+            check("DPAPI encrypted state persistence, group parser & auto-updater semver/sha256", delegate
+            {
+                string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "codexswitcher-state-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tempDir);
+                try
+                {
+                    string stateFile = System.IO.Path.Combine(tempDir, "state.json");
+                    AppPersistedState s = new AppPersistedState { IsDarkTheme = true, PortalEmail = "demo@longxia.dev", PortalAccessToken = "jwt-secret-abc", PortalRefreshToken = "ref-secret-xyz" };
+                    AppStateStore.UpsertKeyEntry(s, "sk-test-secret-key-99887766", "主力测试号", new List<string> { "gpt-6.2-astra", "gpt-6.1-sol" }, "gpt-6.2-astra", "钱包余额：$88.00");
+                    AppStateStore.Save(s, stateFile);
+
+                    string rawDisk = File.ReadAllText(stateFile, Encoding.UTF8);
+                    Assert(!rawDisk.Contains("sk-test-secret-key-99887766") && !rawDisk.Contains("jwt-secret-abc"), "Secrets leaked in plaintext on disk!");
+
+                    AppPersistedState loaded = AppStateStore.Load(stateFile, null);
+                    Assert(loaded.IsDarkTheme && loaded.ActiveKey == "sk-test-secret-key-99887766", "DPAPI ActiveKey roundtrip failed");
+                    Assert(loaded.PortalAccessToken == "jwt-secret-abc" && loaded.PortalRefreshToken == "ref-secret-xyz", "DPAPI Portal token roundtrip failed");
+                    Assert(loaded.SavedKeys.Count == 1 && loaded.SavedKeys[0].SelectedModels.Count == 2 && loaded.SavedKeys[0].DefaultModel == "gpt-6.2-astra", "SavedKeyEntry models roundtrip failed");
+
+                    IDictionary<string, object> rawKeyItem = (IDictionary<string, object>)JsonHelper.Parse(
+                        "{\"id\":77,\"name\":\"给别人测试\",\"key\":\"sk-aaf40000117c\",\"status\":\"active\",\"group_id\":3,\"group\":{\"id\":3,\"name\":\"自己用\",\"platform\":\"openai\"}}");
+                    AccountApiKeyItem parsedKey = LongxiaPortalClient.ParseAccountKeyItem(rawKeyItem);
+                    Assert(parsedKey != null && parsedKey.Id == 77 && parsedKey.GroupId == 3 && parsedKey.GroupName == "自己用" && parsedKey.DisplayLabel.Contains("[自己用]"), "Key group parse failed");
+
+                    Assert(AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.5.1"), "SemVer patch compare failed");
+                    Assert(AppAutoUpdater.IsRemoteVersionNewer("3.2.0", "3.5.0"), "SemVer minor compare failed");
+                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.5.0"), "SemVer equal should be false");
+                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.2.9"), "SemVer older should be false");
+
+                    string hash = AppAutoUpdater.ComputeFileSha256(stateFile);
+                    Assert(!string.IsNullOrEmpty(hash) && hash.Length == 64, "SHA256 length invalid");
+                }
+                finally
+                {
+                    try { Directory.Delete(tempDir, true); } catch { }
                 }
             });
 

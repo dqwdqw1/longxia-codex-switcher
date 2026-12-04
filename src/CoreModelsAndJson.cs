@@ -3,9 +3,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -47,7 +49,7 @@ namespace CodexLongxiaSwitcher
                 try
                 {
                     Application smokeApp = new Application();
-                    MainWindow smokeWin = new MainWindow();
+                    MainWindow smokeWin = new MainWindow(true);
                     smokeWin.ShowActivated = false;
                     smokeWin.WindowState = WindowState.Minimized;
                     smokeWin.ContentRendered += delegate { smokeWin.Close(); };
@@ -117,10 +119,17 @@ namespace CodexLongxiaSwitcher
         public const string PortalApiBase = SiteOrigin + "/api/v1";
         public const string ModelsUrl = ApiBaseUrl + "/models";
         public const string UsageUrl = ApiBaseUrl + "/usage";
+        public const string ResponsesUrl = ApiBaseUrl + "/responses";
+        public const string ChatCompletionsUrl = ApiBaseUrl + "/chat/completions";
         public const string WebPurchaseUrl = SiteOrigin + "/purchase";
         public const string WebOrdersUrl = SiteOrigin + "/orders";
         public const string SupportQq = "3817437893";
-        public const string AppVersion = "v3.2";
+        public const string AppVersion = "v3.5";
+        public const string AppSemVer = "3.5.0";
+        public const string VersionManifestUrl = SiteOrigin + "/docs/codex-version.json";
+        public const string DirectExeDownloadUrl = SiteOrigin + "/docs/CodexSwitcher.exe";
+        public const string GithubLatestApiUrl = "https://api.github.com/repos/dqwdqw1/longxia-codex-switcher/releases/latest";
+        public const string GithubLatestExeUrl = "https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe";
 
         public const int ContextWindow = 800000;
         public const string CatalogFileName = "codexswitcher-models.json";
@@ -219,6 +228,7 @@ namespace CodexLongxiaSwitcher
     internal sealed class PortalSession
     {
         public string AccessToken { get; set; }
+        public string RefreshToken { get; set; }
         public long UserId { get; set; }
         public string Email { get; set; }
         public string Username { get; set; }
@@ -227,12 +237,49 @@ namespace CodexLongxiaSwitcher
         public string TempToken { get; set; }
     }
 
+    internal sealed class UserGroupItem
+    {
+        public long Id { get; set; }
+        public string Name { get; set; }
+        public string Platform { get; set; }
+        public double RateMultiplier { get; set; }
+        public double? UserRateMultiplier { get; set; }
+        public string SubscriptionType { get; set; }
+        public string Description { get; set; }
+
+        public double EffectiveRate
+        {
+            get { return UserRateMultiplier.HasValue ? UserRateMultiplier.Value : RateMultiplier; }
+        }
+
+        public string DisplayLabel
+        {
+            get
+            {
+                string title = string.IsNullOrWhiteSpace(Name) ? ("分组 #" + Id) : Name.Trim();
+                string plat = string.IsNullOrWhiteSpace(Platform) ? "" : (" · " + Platform);
+                string rate = EffectiveRate > 0
+                    ? string.Format(CultureInfo.InvariantCulture, " ({0:0.##}x)", EffectiveRate)
+                    : "";
+                return title + rate + plat;
+            }
+        }
+
+        public override string ToString()
+        {
+            return DisplayLabel;
+        }
+    }
+
     internal sealed class AccountApiKeyItem
     {
         public long Id { get; set; }
         public string Name { get; set; }
         public string Key { get; set; }
         public string Status { get; set; }
+        public long? GroupId { get; set; }
+        public string GroupName { get; set; }
+        public string GroupPlatform { get; set; }
         public double Quota { get; set; }
         public double QuotaUsed { get; set; }
 
@@ -240,20 +287,376 @@ namespace CodexLongxiaSwitcher
         {
             get
             {
-                string masked = Key ?? string.Empty;
-                if (masked.Length > 14)
-                {
-                    masked = masked.Substring(0, 7) + "…" + masked.Substring(masked.Length - 4);
-                }
+                string masked = AppStateStore.MaskKey(Key);
                 string title = string.IsNullOrWhiteSpace(Name) ? "未命名 Key" : Name.Trim();
-                string state = string.Equals(Status, "active", StringComparison.OrdinalIgnoreCase) ? "" : " [" + Status + "]";
-                return string.Format(CultureInfo.InvariantCulture, "{0}  ({1}){2}", title, masked, state);
+                string grp = string.IsNullOrWhiteSpace(GroupName) ? " [未绑定分组]" : (" [" + GroupName.Trim() + "]");
+                string state = string.Equals(Status, "active", StringComparison.OrdinalIgnoreCase) ? "" : (" (" + Status + ")");
+                return string.Format(CultureInfo.InvariantCulture, "{0} ({1}){2}{3}", title, masked, grp, state);
             }
         }
 
         public override string ToString()
         {
             return DisplayLabel;
+        }
+    }
+
+    internal sealed class ConnectivityTestResult
+    {
+        public bool GatewayOk { get; set; }
+        public long GatewayMs { get; set; }
+        public int ModelCount { get; set; }
+        public bool ModelOk { get; set; }
+        public string TestedModel { get; set; }
+        public long FirstByteMs { get; set; }
+        public long TotalMs { get; set; }
+        public string ReplyPreview { get; set; }
+        public string ErrorDetail { get; set; }
+
+        public bool FullPass
+        {
+            get { return GatewayOk && ModelOk; }
+        }
+
+        public string SummaryText
+        {
+            get
+            {
+                if (!GatewayOk)
+                {
+                    return "连通失败 · " + (ErrorDetail ?? "无法连接中转网关");
+                }
+                if (!ModelOk)
+                {
+                    return string.Format(
+                        CultureInfo.InvariantCulture,
+                        "网关正常 ({0}ms) · 模型 {1} 异常：{2}",
+                        GatewayMs,
+                        TestedModel ?? "-",
+                        ErrorDetail ?? "调用未通过");
+                }
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "连通极佳 · 网关 {0}ms · {1} 首字 {2}ms",
+                    GatewayMs,
+                    TestedModel,
+                    FirstByteMs);
+            }
+        }
+    }
+
+    internal sealed class SavedKeyEntry
+    {
+        public string PlainKey { get; set; }
+        public string NameHint { get; set; }
+        public List<string> SelectedModels { get; set; }
+        public string DefaultModel { get; set; }
+        public string LastBalanceText { get; set; }
+        public string UpdatedAtUtc { get; set; }
+
+        public SavedKeyEntry()
+        {
+            SelectedModels = new List<string>();
+        }
+
+        public string DisplayLabel
+        {
+            get
+            {
+                string masked = AppStateStore.MaskKey(PlainKey);
+                if (!string.IsNullOrWhiteSpace(NameHint))
+                {
+                    return NameHint.Trim() + " (" + masked + ")";
+                }
+                int cnt = SelectedModels != null ? SelectedModels.Count : 0;
+                return cnt > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "{0} · 记忆 {1} 个模型", masked, cnt)
+                    : masked;
+            }
+        }
+
+        public override string ToString()
+        {
+            return DisplayLabel;
+        }
+    }
+
+    internal sealed class AppPersistedState
+    {
+        public bool IsDarkTheme { get; set; }
+        public string ActiveKey { get; set; }
+        public List<SavedKeyEntry> SavedKeys { get; set; }
+        public bool RememberPortalLogin { get; set; }
+        public string PortalEmail { get; set; }
+        public string PortalAccessToken { get; set; }
+        public string PortalRefreshToken { get; set; }
+
+        public AppPersistedState()
+        {
+            SavedKeys = new List<SavedKeyEntry>();
+            RememberPortalLogin = true;
+        }
+    }
+
+    /// <summary>
+    /// 本地加密记忆存储（位于 %LOCALAPPDATA%\LongxiaCodexHelper\state.json）：
+    /// 使用 Windows DPAPI (ProtectedData CurrentUser) 加密所有 API Key 与会话令牌，自动记忆主题、历史密钥、勾选模型与登录态。
+    /// </summary>
+    internal static class AppStateStore
+    {
+        private static readonly byte[] EntropyBytes = Encoding.UTF8.GetBytes("LongxiaCodexDesktopHelper.v3.5");
+        private static readonly object SyncRoot = new object();
+
+        public static string DefaultStateFilePath
+        {
+            get
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                return Path.Combine(localAppData, "LongxiaCodexHelper", "state.json");
+            }
+        }
+
+        public static string MaskKey(string key)
+        {
+            string k = (key ?? string.Empty).Trim();
+            if (k.Length <= 14) return k;
+            return k.Substring(0, 7) + "…" + k.Substring(k.Length - 4);
+        }
+
+        public static string ProtectSecret(string plain)
+        {
+            if (string.IsNullOrEmpty(plain)) return string.Empty;
+            try
+            {
+                byte[] raw = Encoding.UTF8.GetBytes(plain);
+                byte[] enc = ProtectedData.Protect(raw, EntropyBytes, DataProtectionScope.CurrentUser);
+                return Convert.ToBase64String(enc);
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string UnprotectSecret(string cipherBase64)
+        {
+            if (string.IsNullOrWhiteSpace(cipherBase64)) return string.Empty;
+            try
+            {
+                byte[] enc = Convert.FromBase64String(cipherBase64.Trim());
+                byte[] raw = ProtectedData.Unprotect(enc, EntropyBytes, DataProtectionScope.CurrentUser);
+                return Encoding.UTF8.GetString(raw);
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        public static AppPersistedState Load(string customPath = null, string codexHomeForBootstrap = null)
+        {
+            string path = string.IsNullOrWhiteSpace(customPath) ? DefaultStateFilePath : customPath;
+            AppPersistedState state = new AppPersistedState();
+            lock (SyncRoot)
+            {
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        string raw = File.ReadAllText(path, Encoding.UTF8);
+                        IDictionary<string, object> root = JsonHelper.Parse(raw) as IDictionary<string, object>;
+                        if (root != null)
+                        {
+                            state.IsDarkTheme = JsonHelper.GetBool(root, "is_dark_theme", false);
+                            state.ActiveKey = UnprotectSecret(JsonHelper.GetString(root, "active_key_enc"));
+                            state.RememberPortalLogin = JsonHelper.GetBool(root, "remember_portal_login", true);
+                            state.PortalEmail = JsonHelper.GetString(root, "portal_email") ?? string.Empty;
+                            state.PortalAccessToken = UnprotectSecret(JsonHelper.GetString(root, "portal_access_enc"));
+                            state.PortalRefreshToken = UnprotectSecret(JsonHelper.GetString(root, "portal_refresh_enc"));
+
+                            IEnumerable arr = JsonHelper.GetEnumerable(root, "saved_keys");
+                            if (arr != null)
+                            {
+                                foreach (object item in arr)
+                                {
+                                    IDictionary<string, object> kd = item as IDictionary<string, object>;
+                                    if (kd == null) continue;
+                                    string pk = UnprotectSecret(JsonHelper.GetString(kd, "key_enc"));
+                                    if (string.IsNullOrWhiteSpace(pk)) continue;
+
+                                    SavedKeyEntry entry = new SavedKeyEntry();
+                                    entry.PlainKey = pk.Trim();
+                                    entry.NameHint = JsonHelper.GetString(kd, "name_hint") ?? string.Empty;
+                                    entry.DefaultModel = JsonHelper.GetString(kd, "default_model") ?? string.Empty;
+                                    entry.LastBalanceText = JsonHelper.GetString(kd, "last_balance") ?? string.Empty;
+                                    entry.UpdatedAtUtc = JsonHelper.GetString(kd, "updated_utc") ?? string.Empty;
+
+                                    IEnumerable mods = JsonHelper.GetEnumerable(kd, "selected_models");
+                                    if (mods != null)
+                                    {
+                                        foreach (object m in mods)
+                                        {
+                                            if (m != null && !string.IsNullOrWhiteSpace(m.ToString()))
+                                            {
+                                                entry.SelectedModels.Add(m.ToString().Trim());
+                                            }
+                                        }
+                                    }
+                                    state.SavedKeys.Add(entry);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (state.SavedKeys.Count == 0 && !string.IsNullOrWhiteSpace(codexHomeForBootstrap))
+            {
+                TryBootstrapFromExistingCodexHome(state, codexHomeForBootstrap);
+            }
+            return state;
+        }
+
+        public static void Save(AppPersistedState state, string customPath = null)
+        {
+            if (state == null) return;
+            string path = string.IsNullOrWhiteSpace(customPath) ? DefaultStateFilePath : customPath;
+            lock (SyncRoot)
+            {
+                try
+                {
+                    Dictionary<string, object> root = new Dictionary<string, object>();
+                    root["version"] = 1;
+                    root["is_dark_theme"] = state.IsDarkTheme;
+                    root["active_key_enc"] = ProtectSecret(state.ActiveKey);
+                    root["remember_portal_login"] = state.RememberPortalLogin;
+                    root["portal_email"] = state.PortalEmail ?? string.Empty;
+                    root["portal_access_enc"] = state.RememberPortalLogin ? ProtectSecret(state.PortalAccessToken) : string.Empty;
+                    root["portal_refresh_enc"] = state.RememberPortalLogin ? ProtectSecret(state.PortalRefreshToken) : string.Empty;
+
+                    List<object> list = new List<object>();
+                    if (state.SavedKeys != null)
+                    {
+                        for (int i = 0; i < state.SavedKeys.Count && i < 15; i++)
+                        {
+                            SavedKeyEntry e = state.SavedKeys[i];
+                            if (e == null || string.IsNullOrWhiteSpace(e.PlainKey)) continue;
+                            Dictionary<string, object> kd = new Dictionary<string, object>();
+                            kd["key_enc"] = ProtectSecret(e.PlainKey.Trim());
+                            kd["name_hint"] = e.NameHint ?? string.Empty;
+                            kd["default_model"] = e.DefaultModel ?? string.Empty;
+                            kd["last_balance"] = e.LastBalanceText ?? string.Empty;
+                            kd["updated_utc"] = e.UpdatedAtUtc ?? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                            kd["selected_models"] = e.SelectedModels ?? new List<string>();
+                            list.Add(kd);
+                        }
+                    }
+                    root["saved_keys"] = list;
+
+                    string json = JsonHelper.StringifyPretty(root);
+                    ModelCatalogBuilder.WriteFileAtomically(path, json);
+                }
+                catch { }
+            }
+        }
+
+        public static SavedKeyEntry FindKeyEntry(AppPersistedState state, string key)
+        {
+            if (state == null || state.SavedKeys == null || string.IsNullOrWhiteSpace(key)) return null;
+            string clean = key.Trim();
+            for (int i = 0; i < state.SavedKeys.Count; i++)
+            {
+                if (string.Equals(state.SavedKeys[i].PlainKey, clean, StringComparison.Ordinal))
+                {
+                    return state.SavedKeys[i];
+                }
+            }
+            return null;
+        }
+
+        public static void UpsertKeyEntry(
+            AppPersistedState state,
+            string key,
+            string nameHint,
+            IList<string> selectedModels,
+            string defaultModel,
+            string balanceSummary)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(key)) return;
+            string clean = key.Trim();
+            SavedKeyEntry existing = FindKeyEntry(state, clean);
+            if (existing != null)
+            {
+                state.SavedKeys.Remove(existing);
+            }
+            else
+            {
+                existing = new SavedKeyEntry { PlainKey = clean };
+            }
+
+            if (!string.IsNullOrWhiteSpace(nameHint)) existing.NameHint = nameHint.Trim();
+            if (selectedModels != null)
+            {
+                existing.SelectedModels = new List<string>();
+                for (int i = 0; i < selectedModels.Count; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(selectedModels[i]))
+                        existing.SelectedModels.Add(selectedModels[i].Trim());
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(defaultModel)) existing.DefaultModel = defaultModel.Trim();
+            if (!string.IsNullOrWhiteSpace(balanceSummary)) existing.LastBalanceText = balanceSummary;
+            existing.UpdatedAtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+
+            state.SavedKeys.Insert(0, existing);
+            while (state.SavedKeys.Count > 15)
+            {
+                state.SavedKeys.RemoveAt(state.SavedKeys.Count - 1);
+            }
+            state.ActiveKey = clean;
+        }
+
+        public static void RemoveKeyEntry(AppPersistedState state, string key)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(key)) return;
+            string clean = key.Trim();
+            state.SavedKeys.RemoveAll(k => string.Equals(k.PlainKey, clean, StringComparison.Ordinal));
+            if (string.Equals(state.ActiveKey, clean, StringComparison.Ordinal))
+            {
+                state.ActiveKey = state.SavedKeys.Count > 0 ? state.SavedKeys[0].PlainKey : string.Empty;
+            }
+        }
+
+        private static void TryBootstrapFromExistingCodexHome(AppPersistedState state, string codexHome)
+        {
+            try
+            {
+                string authPath = Path.Combine(codexHome, "auth.json");
+                if (!File.Exists(authPath)) return;
+                IDictionary<string, object> authObj = JsonHelper.Parse(File.ReadAllText(authPath, Encoding.UTF8)) as IDictionary<string, object>;
+                string existingKey = JsonHelper.GetString(authObj, "OPENAI_API_KEY");
+                if (string.IsNullOrWhiteSpace(existingKey) || existingKey.Trim().Length < 8) return;
+
+                List<string> importedModels = new List<string>();
+                string catPath = Path.Combine(codexHome, Constants.CatalogFileName);
+                if (File.Exists(catPath))
+                {
+                    IDictionary<string, object> catObj = JsonHelper.Parse(File.ReadAllText(catPath, Encoding.UTF8)) as IDictionary<string, object>;
+                    IEnumerable mods = catObj != null ? JsonHelper.GetEnumerable(catObj, "models") : null;
+                    if (mods != null)
+                    {
+                        foreach (object m in mods)
+                        {
+                            string s = JsonHelper.GetString(m as IDictionary<string, object>, "slug");
+                            if (!string.IsNullOrWhiteSpace(s)) importedModels.Add(s.Trim());
+                        }
+                    }
+                }
+                string defModel = CodexConfigEditor.ReadCurrentModel(Path.Combine(codexHome, "config.toml"));
+                UpsertKeyEntry(state, existingKey.Trim(), "本机已登录密钥", importedModels, defModel, null);
+            }
+            catch { }
         }
     }
 
@@ -286,6 +689,17 @@ namespace CodexLongxiaSwitcher
         public int ValidityDays { get; set; }
         public string GroupName { get; set; }
         public string Notes { get; set; }
+    }
+
+    internal sealed class UpdateManifestInfo
+    {
+        public string Version { get; set; }
+        public string DisplayVersion { get; set; }
+        public string DownloadUrl { get; set; }
+        public string BackupDownloadUrl { get; set; }
+        public string Sha256 { get; set; }
+        public string Changelog { get; set; }
+        public bool HasNewerVersion { get; set; }
     }
 
     /// <summary>

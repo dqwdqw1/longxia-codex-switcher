@@ -31,6 +31,9 @@ namespace CodexLongxiaSwitcher
         public const string IconMoon = "M 12.3,4.9 C 12.7,4.2 13,3.4 13,2.5 C 13,2.3 13,2.1 12.9,2 C 8.4,2.5 5,6.3 5,11 C 5,16 9,20 14,20 C 17.7,20 20.9,17.8 22.3,14.6 C 21.6,14.9 20.8,15 20,15 C 15.6,15 12,11.4 12,7 C 12,6.3 12.1,5.6 12.3,4.9 Z";
         public const string IconExternal = "M 14,3 L 14,5 L 17.59,5 L 9.76,12.83 L 11.17,14.24 L 19,6.41 L 19,10 L 21,10 L 21,3 Z M 19,19 L 5,19 L 5,5 L 12,5 L 12,3 L 5,3 C 3.89,3 3,3.9 3,5 L 3,19 C 3,20.1 3.89,21 5,21 L 19,21 C 20.1,21 21,20.1 21,19 L 21,12 L 19,12 Z";
         public const string IconCheck = "M 2.5,6.5 L 5.2,9.2 L 10.8,3.2";
+        public const string IconBolt = "M 13,2 L 4.5,13.5 L 11,13.5 L 10,22 L 19.5,10.5 L 13,10.5 Z";
+        public const string IconFolder = "M 10,4 L 4,4 C 2.9,4 2,4.9 2,6 L 2,18 C 2,19.1 2.9,20 4,20 L 20,20 C 21.1,20 22,19.1 22,18 L 22,8 C 22,6.9 21.1,6 20,6 L 12,6 L 10,4 Z";
+        public const string IconDownload = "M 19,9 L 15,9 L 15,3 L 9,3 L 9,9 L 5,9 L 12,16 L 19,9 Z M 5,18 L 5,20 L 19,20 L 19,18 L 5,18 Z";
 
         public static SolidColorBrush Brush(string hex)
         {
