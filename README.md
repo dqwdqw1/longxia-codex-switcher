@@ -1,13 +1,14 @@
-# 🦞 龙虾助手 · Codex Desktop (v3.2)
+# 🦞 龙虾助手 · Codex Desktop (v3.5)
 
-> **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 龙虾 API 在线扫码直充 / 卡密核销** 工具。无需安装 Python 或任何第三方运行库，下载双击即用！
+> **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。无需安装 Python 或任何第三方运行库，下载双击即用！
 
 ---
 
 ## 🚀 一键下载使用（普通用户直接点这里）
 
 - 👉 **[点击直接下载单文件客户端 `CodexSwitcher.exe`（推荐 · 免解压双击即开）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe)**
-- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.2.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.2.zip)**
+- ⚡ **[国内免翻墙高速直连下载 `CodexSwitcher.exe`](https://api.longxiadev.store/docs/CodexSwitcher.exe)**
+- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.5.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.5.zip)**
 
 > **💡 Windows 首次打开温馨提示**：
 > 由于本程序为纯绿色免签名独立 `.exe`，首次双击若弹出蓝色「Windows 已保护你的电脑」提示窗，只需点击弹窗上的 **「更多信息」** → **「仍要运行」** 即可正常打开。
@@ -23,6 +24,15 @@
 | 账户连接与扫码直充（浅色雅白） | 账户连接与扫码直充（曜石极夜） |
 | :---: | :---: |
 | ![浅色充值页](docs/preview-light-recharge.png) | ![深色充值页](docs/preview-dark-recharge.png) |
+
+---
+
+## 🆕 v3.5 重磅升级亮点
+
+1. **本地 Windows DPAPI 加密记忆**：彻底告别每次打开都要重输！自动加密记住你上次使用的历史密钥列表、每个 Key 勾选的模型与默认模型、深浅外观主题，以及龙虾账户登录会话（支持自动续期），打开软件自动回填并后台刷新。
+2. **客户端内直接切换 Key 分组（登录即享）**：登录龙虾账户后，无论是「密钥与模型」页还是「账户与充值」页均可直接查看各分组专属倍率（如 `0.4x`）并一键切换任意 API Key 的所属分组，切换后自动刷新该分组支持的模型列表，还支持 `+ 新建密钥`。
+3. **⚡ 真实流式连通性测速（TTFT）**：点击右上角 **「⚡ 连通性测试」**，同时实测中转网关鉴权耗时与所选模型的 `/v1/responses` 流式首字响应延迟（毫秒级精准展示）。
+4. **内置免重下载一键热更新**：左下角自带 **「检查更新」**（启动时亦静默检测），发现新版本可一键高速拉取、自动校验 `SHA-256` 完整性并无感替换重启，老用户再也不用反复手动下载安装包！
 
 ---
 
@@ -101,17 +111,17 @@ longxia-codex-switcher/
     ├── CodexLocalManager.cs   # 本机 Codex 探测、模型能力继承目录生成、无损 TOML 合并与事务回滚
     ├── LongxiaClients.cs      # 中转站 /v1 接口与官网账户/支付宝微信订单/卡密核销 HTTP 客户端
     ├── ThemeControls.cs       # 浅色雅白/曜石极夜双主题动态色板、纯矢量 SVG 图标与现代控件样式
-    └── MainWindow.cs          # 960x650 宽屏侧边栏工作台主界面交互与 7 套内置回归自测套件
+    └── MainWindow.cs          # 980x670 宽屏侧边栏工作台主界面交互与 8 套内置回归自测套件
 ```
 
 ### 本地一键编译命令
 Windows 10 / 11 自带 `.NET Framework 4.x` 编译器，无需额外安装任何开发工具，直接双击 `build.cmd` 或在 PowerShell 运行：
 
 ```powershell
-# 1. 编译生成 CodexSwitcher.exe 与 dist 压缩包
+# 1. 编译生成 CodexSwitcher.exe、版本清单 codex-version.json 与 dist 压缩包
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
-# 2. 运行内置 7 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
+# 2. 运行内置 8 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
 .\CodexSwitcher.exe --self-test
 ```
 
