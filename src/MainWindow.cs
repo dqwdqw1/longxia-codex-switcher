@@ -211,6 +211,7 @@ namespace CodexLongxiaSwitcher
             Closed += delegate
             {
                 _isClosing = true;
+                _updateTimer.Stop();
                 StopOrderPolling();
             };
 
@@ -3111,7 +3112,12 @@ namespace CodexLongxiaSwitcher
                 RestorePortalSessionOnStartupAsync(_appState.PortalAccessToken, _appState.PortalRefreshToken);
             }
 
-            CheckForUpdateOnStartupSilently();
+            _updateTimer.Tick += delegate { CheckUpdates(false); };
+            ContentRendered += delegate { QueueUpdatePrompt(); };
+            Activated += delegate { QueueUpdatePrompt(); };
+            IsEnabledChanged += delegate { if (IsEnabled) QueueUpdatePrompt(); };
+            StateChanged += delegate { QueueUpdatePrompt(); };
+            CheckUpdates(false);
         }
 
         private void PersistStateBestEffort()
@@ -3602,40 +3608,76 @@ namespace CodexLongxiaSwitcher
             }
         }
 
-        private bool _startupUpdatePromptShown;
+        private readonly DispatcherTimer _updateTimer = new DispatcherTimer();
+        private bool _checkingUpdate, _manualUpdateRequested, _updatePromptOpen;
+        private string _lastPromptedVersion;
 
-        private void CheckForUpdateOnStartupSilently()
+        private void CheckUpdates(bool manual)
         {
+            if (_isClosing || _skipStartupNetwork || _updatePromptOpen) return;
+            if (manual)
+            {
+                _manualUpdateRequested = true;
+                _updateBannerText.Text = "检测中…";
+            }
+            if (_checkingUpdate) return;
+            _updateTimer.Stop();
+            _checkingUpdate = true;
             Task.Run(delegate
             {
-                ApiResult<UpdateManifestInfo> res = AppAutoUpdater.CheckForUpdate();
-                if (res.Ok && res.Data != null && res.Data.HasNewerVersion)
+                ApiResult<UpdateManifestInfo> res;
+                try { res = AppAutoUpdater.CheckForUpdate(); }
+                catch { res = ApiResult<UpdateManifestInfo>.Fail("暂时无法读取更新信息。"); }
+                RunOnUi(delegate
                 {
-                    RunOnUi(delegate
+                    _checkingUpdate = false;
+                    _updateTimer.Interval = TimeSpan.FromMinutes(res.Ok ? 30 : 5);
+                    _updateTimer.Start();
+                    if (!res.Ok || res.Data == null)
+                    {
+                        if (_manualUpdateRequested)
+                        {
+                            _manualUpdateRequested = false;
+                            _updateBannerText.Text = "检查更新";
+                            MessageBox.Show(this, res.ErrorMessage, "检查更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
+                        return;
+                    }
+                    if (res.Data.HasNewerVersion)
                     {
                         ApplyUpdateAvailableVisual(res.Data);
-                        if (_skipStartupNetwork || _isClosing || _isBusy || _startupUpdatePromptShown) return;
-                        _startupUpdatePromptShown = true;
-                        if (IsLoaded)
-                        {
-                            PromptAndRunSelfUpdate(res.Data);
-                        }
-                        else
-                        {
-                            RoutedEventHandler onLoaded = null;
-                            onLoaded = delegate
-                            {
-                                Loaded -= onLoaded;
-                                if (!_isClosing)
-                                {
-                                    PromptAndRunSelfUpdate(res.Data);
-                                }
-                            };
-                            Loaded += onLoaded;
-                        }
-                    });
-                }
+                        QueueUpdatePrompt();
+                        return;
+                    }
+                    _latestUpdateInfo = null;
+                    _updateBannerText.Text = "检查更新";
+                    if (_manualUpdateRequested)
+                    {
+                        _manualUpdateRequested = false;
+                        MessageBox.Show(this, "当前版本 " + Constants.AppVersion + " 已是最新版。",
+                            "已是最新版本", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                });
             });
+        }
+
+        // Keep an update pending until the main window is ready. Check again after
+        // dispatch so a login dialog or model refresh cannot swallow the reminder.
+        private void QueueUpdatePrompt()
+        {
+            if (_latestUpdateInfo == null || _isClosing || _skipStartupNetwork || _updatePromptOpen) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(delegate
+            {
+                var info = _latestUpdateInfo;
+                if (info == null || !info.HasNewerVersion || _isClosing || _isBusy || _checkingUpdate ||
+                    !IsLoaded || !IsVisible || !IsEnabled || WindowState == WindowState.Minimized || _updatePromptOpen) return;
+                if (!_manualUpdateRequested && !AppAutoUpdater.IsRemoteVersionNewer(_lastPromptedVersion, info.Version)) return;
+                _manualUpdateRequested = false;
+                _lastPromptedVersion = info.Version;
+                _updatePromptOpen = true;
+                try { PromptAndRunSelfUpdate(info); }
+                finally { _updatePromptOpen = false; }
+            }));
         }
 
         private void ApplyUpdateAvailableVisual(UpdateManifestInfo info)
@@ -3656,46 +3698,14 @@ namespace CodexLongxiaSwitcher
 
         private void OnCheckUpdateClick(object sender, MouseButtonEventArgs e)
         {
-            if (_isBusy) return;
-
+            if (_isBusy || _updatePromptOpen) return;
             if (_latestUpdateInfo != null && _latestUpdateInfo.HasNewerVersion)
             {
-                PromptAndRunSelfUpdate(_latestUpdateInfo);
+                _manualUpdateRequested = true;
+                QueueUpdatePrompt();
                 return;
             }
-
-            _updateBannerText.Text = "检测中…";
-            Task.Run(delegate
-            {
-                ApiResult<UpdateManifestInfo> res = AppAutoUpdater.CheckForUpdate();
-                RunOnUi(delegate
-                {
-                    if (!res.Ok)
-                    {
-                        _updateBannerText.Text = "检查更新";
-                        MessageBox.Show(this, res.ErrorMessage, "检查更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-                        return;
-                    }
-
-                    _latestUpdateInfo = res.Data;
-                    if (res.Data.HasNewerVersion)
-                    {
-                        ApplyUpdateAvailableVisual(res.Data);
-                        PromptAndRunSelfUpdate(res.Data);
-                    }
-                    else
-                    {
-                        _updateBannerText.Text = "已是最新";
-                        _statusText.Text = "当前客户端已是最新版本（" + Constants.AppVersion + "），无需重新下载。";
-                        MessageBox.Show(
-                            this,
-                            "当前运行的龙虾助手已是最新版本（" + Constants.AppVersion + "），无需重新下载。",
-                            "已是最新版本",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
-                    }
-                });
-            });
+            CheckUpdates(true);
         }
 
         private void PromptAndRunSelfUpdate(UpdateManifestInfo info)
@@ -3707,7 +3717,7 @@ namespace CodexLongxiaSwitcher
                 this,
                 string.Format(
                     CultureInfo.InvariantCulture,
-                    "检测到新版本 {0}（当前版本 {1}）：\n\n{2}\n\n是否立即自动下载并无感热更新重启？（本地记忆与 Codex 配置将完整保留）",
+                    "检测到新版本 {0}（当前版本 {1}）：\n\n{2}\n\n现在下载并重启龙虾助手吗？选择“否”后，可在左下角手动升级。",
                     info.DisplayVersion,
                     Constants.AppVersion,
                     logText),
@@ -3751,6 +3761,7 @@ namespace CodexLongxiaSwitcher
         private void SetBusy(bool busy, string switchStatusMessage)
         {
             _isBusy = busy;
+            if (!busy) QueueUpdatePrompt();
             _confirmKeyBtn.IsEnabled = !busy;
             _clearKeyBtn.IsEnabled = !busy;
             if (_connTestBtn != null) _connTestBtn.IsEnabled = !busy;
