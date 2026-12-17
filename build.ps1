@@ -61,7 +61,7 @@ Copy-Item -LiteralPath $exeOut -Destination (Join-Path $stageDir 'CodexSwitcher.
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $stageDir 'README.md') -Force
 
 $zipCn = Join-Path $distDir 'codex登录切换.zip'
-$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.7.1.zip'
+$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.7.2.zip'
 Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipCn -Force
 Copy-Item -LiteralPath $zipCn -Destination $zipRelease -Force
 
@@ -69,13 +69,13 @@ Remove-Item -LiteralPath $stageDir -Recurse -Force
 
 $exeHash = (Get-FileHash -LiteralPath $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
 $versionManifest = [ordered]@{
-    version             = '3.7.1'
-    display_version     = 'v3.7.1'
+    version             = '3.7.2'
+    display_version     = 'v3.7.2'
     sha256              = $exeHash
     published_at        = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    download_url        = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/download/v3.7.1/CodexSwitcher.exe'
+    download_url        = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/download/v3.7.2/CodexSwitcher.exe'
     backup_download_url = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe'
-    changelog           = '修复启动时忙碌导致的升级弹窗遗漏。运行期间定时检查，等待空闲后提醒，升级由你确认。'
+    changelog           = '修复安全验证一直加载的问题：脚本就绪后直接显示验证框，保留 Cloudflare 和两步验证。'
 }
 $manifestPath = Join-Path $distDir 'codex-version.json'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

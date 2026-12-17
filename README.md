@@ -1,4 +1,4 @@
-# 🦞 龙虾助手 · Codex Desktop (v3.7.1)
+# 🦞 龙虾助手 · Codex Desktop (v3.7.2)
 
 > **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。账户人机验证使用 Microsoft Edge WebView2 运行时。
 
@@ -8,9 +8,9 @@
 
 - 👉 **[点击直接下载单文件客户端 `CodexSwitcher.exe`（推荐 · 免解压双击即开）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe)**
 - [下载版本清单与 SHA-256](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/codex-version.json)
-- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.1.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.1.zip)**
+- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.2.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.2.zip)**
 
-> **v3.7.1 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
+> **v3.7.2 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
 >
 > 验证窗口无法打开时，请安装或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。若旧版仍提示升级，请使用上面的 GitHub 下载链接。
 
@@ -28,7 +28,9 @@
 
 ---
 
-## 🆕 v3.7.1 版本说明
+## 🆕 v3.7.2 版本说明
+
+- 修复安全验证卡在加载中的问题：Cloudflare 脚本加载完成后直接显示验证框，兼容网页已加载脚本的情况。保留站点人机验证与两步验证。
 
 - 启动时及运行中每 30 分钟检查一次更新。检测失败后 5 分钟再试。窗口最小化或正在执行任务时，恢复窗口并空闲后再弹窗。
 - 每次启动后，同一版本只自动提醒一次。点「否」可暂缓，随时点击左下角「升至 …」重新打开。点「是」才会下载安装。
