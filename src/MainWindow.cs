@@ -4113,7 +4113,7 @@ namespace CodexLongxiaSwitcher
                 config["turnstile_enabled"] = false;
                 Assert(LongxiaPortalClient.ParseVerification(config).Data == "" &&
                     !LongxiaPortalClient.LoginBody("a", "b", null).ContainsKey("turnstile_token"), "Unexpected verification");
-                Assert(PortalVerification.Allowed(Constants.SiteOrigin + "/login?redirect=/keys") &&
+                Assert(PortalVerification.Allowed(Constants.SiteOrigin + "/login?attempt=a") &&
                     !PortalVerification.Allowed(Constants.SiteOrigin + ".invalid/login") &&
                     !PortalVerification.Allowed(Constants.SiteOrigin + "/other"), "Origin mismatch");
             });

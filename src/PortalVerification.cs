@@ -52,12 +52,15 @@ namespace CodexLongxiaSwitcher
 
     internal sealed class PortalVerification : Window
     {
-        private const string LoginPage = Constants.SiteOrigin + "/login";
+        private const string Page = Constants.SiteOrigin + "/login";
         private readonly WebView2 view = new WebView2();
         private readonly DispatcherTimer timer = new DispatcherTimer();
+        private readonly TextBlock status = new TextBlock { Margin = new Thickness(16, 12, 16, 12), TextWrapping = TextWrapping.Wrap };
+        private readonly Button retry = new Button { Content = "重新加载", Padding = new Thickness(12, 5, 12, 5), IsEnabled = false };
         private readonly string siteKey;
         private readonly bool smoke;
-        private bool finished;
+        private bool finished, failed, initialized, interactive;
+        private string current;
         internal string Proof { get; private set; }
         internal string Failure { get; private set; }
 
@@ -66,20 +69,26 @@ namespace CodexLongxiaSwitcher
             siteKey = key;
             smoke = smokeTest;
             Title = "龙虾账户 · 安全验证";
-            Width = 440;
-            Height = 320;
-            MinWidth = 370;
-            MinHeight = 260;
+            Width = 460; Height = 380; MinWidth = 370; MinHeight = 320;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            DockPanel panel = new DockPanel();
-            TextBlock title = new TextBlock { Text = "请完成验证，通过后将自动登录。关闭窗口可取消。",
-                Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap };
-            DockPanel.SetDock(title, Dock.Top);
-            panel.Children.Add(title);
+            var panel = new DockPanel();
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(12, 8, 12, 8) };
+            var cancel = new Button { Content = "取消", Padding = retry.Padding, Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+            actions.Children.Add(retry);
+            actions.Children.Add(cancel);
+            DockPanel.SetDock(status, Dock.Top);
+            DockPanel.SetDock(actions, Dock.Bottom);
+            panel.Children.Add(status);
+            panel.Children.Add(actions);
             panel.Children.Add(view);
             Content = panel;
-            timer.Interval = TimeSpan.FromSeconds(smoke ? 20 : 180);
-            timer.Tick += delegate { Complete(null, "验证超时，请重新登录。"); };
+            retry.Click += delegate { Navigate(); };
+            timer.Tick += delegate
+            {
+                if (!initialized || smoke) Complete(null, "验证窗口启动超时，请重试。");
+                else Fail(interactive ? "timeout" : "load");
+            };
             Closed += delegate { finished = true; timer.Stop(); view.Dispose(); };
             Loaded += Start;
         }
@@ -87,23 +96,149 @@ namespace CodexLongxiaSwitcher
         internal static bool Allowed(string address)
         {
             Uri uri;
-            return Uri.TryCreate(address, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Path) == LoginPage &&
-                string.IsNullOrEmpty(uri.UserInfo);
+            return Uri.TryCreate(address, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Path) == Page &&
+                string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment);
+        }
+
+        private void Arm(int seconds)
+        {
+            timer.Stop();
+            timer.Interval = TimeSpan.FromSeconds(seconds);
+            timer.Start();
         }
 
         private void Complete(string proof, string error)
         {
             if (finished) return;
             finished = true;
+            timer.Stop();
             Proof = proof;
             Failure = error;
             Dispatcher.BeginInvoke(new Action(delegate { if (IsVisible) DialogResult = proof != null; }));
         }
 
+        private void Fail(string code)
+        {
+            if (finished || failed) return;
+            failed = true;
+            timer.Stop();
+            retry.IsEnabled = true;
+            view.Visibility = Visibility.Hidden;
+            switch (code)
+            {
+                case "110200": status.Text = "验证域名未获授权，请联系站点管理员（110200）。"; break;
+                case "110100": case "110110": status.Text = "站点验证配置无效，请联系站点管理员。"; break;
+                case "timeout": case "expired": case "110600": case "110620":
+                    status.Text = "验证已超时或过期，请重新加载。"; break;
+                case "page": status.Text = "官网验证页未加载成功，请检查网络后重新加载。"; break;
+                case "load": case "script": case "200500":
+                    status.Text = "无法加载安全验证，请检查网络能否访问 challenges.cloudflare.com，然后重新加载。"; break;
+                default:
+                    string detail = System.Text.RegularExpressions.Regex.IsMatch(code, @"^[0-9]{6}$") ? "（" + code + "）" : "";
+                    status.Text = "验证未完成" + detail + "，请重新加载。"; break;
+            }
+        }
+
+        private void Navigate()
+        {
+            if (!initialized || finished) return;
+            retry.IsEnabled = false;
+            failed = interactive = false;
+            view.Visibility = Visibility.Visible;
+            status.Text = "正在连接官网验证页…";
+            current = Page + "?attempt=" + Guid.NewGuid().ToString("N");
+            Arm(15);
+            try { view.CoreWebView2.Navigate(current); }
+            catch { Fail("page"); }
+        }
+
+        private async void AttachWidget(CoreWebView2 core, string attempt)
+        {
+            if (finished || failed || core.Source != attempt || current != attempt || !Allowed(attempt)) return;
+            const string script = @"(function() {
+    if (document.getElementById('longxia-desktop-verification')) return true;
+    const panel = document.createElement('dialog');
+    panel.id = 'longxia-desktop-verification';
+    panel.style.cssText = 'margin:auto;padding:12px;border:0;border-radius:12px;background:white;color:#334155;width:min(340px,90vw)';
+    const style = document.createElement('style');
+    style.textContent = '#longxia-desktop-verification::backdrop{background:#f6f7f9}';
+    document.head.appendChild(style);
+    const box = document.createElement('div');
+    box.textContent = '正在连接安全验证服务…';
+    panel.appendChild(box);
+    document.body.appendChild(panel);
+    panel.showModal();
+    const bridge = window.chrome.webview;
+    const send = message => bridge.postMessage(message);
+    let started = false, finished = false, poll = 0;
+    const fail = reason => {
+        if (finished) return;
+        finished = true;
+        clearInterval(poll);
+        send('error:' + reason);
+    };
+    panel.oncancel = () => fail('cancel');
+    bridge.addEventListener('message', event => {
+        const key = event.data;
+        if (started || finished || typeof key !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) return;
+        started = true;
+        let rendered = false;
+        function show() {
+            if (finished || rendered || typeof window.turnstile?.render !== 'function') return;
+            rendered = true;
+            clearInterval(poll);
+            try {
+                box.textContent = '';
+                window.turnstile.render(box, {
+                    sitekey: key, language: 'zh-cn', size: 'flexible',
+                    callback: proof => {
+                        if (!finished && typeof proof === 'string' && proof.length > 0 && proof.length <= 2048) {
+                            finished = true;
+                            send('ok:' + proof);
+                        }
+                    },
+                    'before-interactive-callback': () => { if (!finished) send('interactive'); },
+                    'error-callback': code => { fail(/^\d{6}$/.test(code) ? code : 'widget'); return true; },
+                    'timeout-callback': () => fail('timeout'),
+                    'expired-callback': () => fail('expired')
+                });
+                if (!finished) send('rendered');
+            } catch (_) { fail('widget'); }
+        }
+        // Async Turnstile scripts reject ready() with error 3857.
+        // Render once after load, including when the host page already loaded the API.
+        show();
+        if (rendered) return;
+        const src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+        let api = Array.from(document.scripts).find(s => s.src.split('?')[0] === src);
+        const create = !api;
+        if (create) {
+            api = document.createElement('script');
+            api.src = src + '?render=explicit';
+            api.async = true;
+        }
+        api.addEventListener('load', show, {once:true});
+        api.addEventListener('error', () => { if (!rendered) fail('script'); }, {once:true});
+        poll = setInterval(show, 80);
+        setTimeout(() => { clearInterval(poll); if (!rendered) fail('load'); }, 14000);
+        if (create) document.head.appendChild(api);
+    }, {once:true});
+    send('ready');
+    return true;
+})()";
+            try
+            {
+                string result = await core.ExecuteScriptAsync(script);
+                if (current == attempt && result != "true") Fail("page");
+            }
+            catch { if (current == attempt) Fail("page"); }
+        }
+
         private async void Start(object sender, RoutedEventArgs e)
         {
             Loaded -= Start;
-            timer.Start();
+            status.Text = "正在启动安全验证…";
+            Arm(20);
             try
             {
                 string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -126,78 +261,51 @@ namespace CodexLongxiaSwitcher
                     core.NavigateToString("<html><body>WebView2 ready</body></html>");
                     return;
                 }
+                ulong navigation = 0;
                 core.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs ev)
                 {
-                    if (Allowed(ev.Uri)) return;
+                    if (Allowed(ev.Uri) && ev.Uri == current) { navigation = ev.NavigationId; return; }
                     ev.Cancel = true;
-                    Complete(null, "官网验证页地址发生变化，请重新登录。");
+                };
+                core.DOMContentLoaded += delegate(object s, CoreWebView2DOMContentLoadedEventArgs ev)
+                {
+                    if (ev.NavigationId == navigation) AttachWidget(core, current);
+                };
+                core.NavigationCompleted += delegate(object s, CoreWebView2NavigationCompletedEventArgs ev)
+                {
+                    if (navigation == ev.NavigationId && (!ev.IsSuccess || ev.HttpStatusCode >= 400)) Fail("page");
                 };
                 core.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs ev)
                 {
-                    if (finished || !Allowed(ev.Source) || !Allowed(core.Source)) return;
+                    if (finished || failed || !Allowed(ev.Source) || ev.Source != current || core.Source != current) return;
                     string msg;
                     try { msg = ev.TryGetWebMessageAsString(); } catch { return; }
-                    if (msg == null) return;
-                    if (msg == "longxia:error") Complete(null, "验证未通过或已过期，请点击登录重新验证。");
-                    else if (msg.StartsWith("longxia:ok:", StringComparison.Ordinal) && msg.Length > 11 && msg.Length <= 2059)
-                        Complete(msg.Substring(11), null);
+                    if (string.IsNullOrEmpty(msg)) return;
+                    if (msg == "ready")
+                    {
+                        status.Text = "正在连接 Cloudflare 验证服务…";
+                        try { core.PostWebMessageAsString(siteKey); }
+                        catch { Fail("page"); }
+                    }
+                    else if (msg == "rendered")
+                    {
+                        if (!interactive) status.Text = "正在验证，请稍候。";
+                    }
+                    else if (msg == "interactive")
+                    {
+                        interactive = true;
+                        status.Text = "请完成下方验证，通过后将自动登录。";
+                        Arm(180);
+                    }
+                    else if (msg == "error:cancel") Complete(null, null);
+                    else if (msg.StartsWith("error:", StringComparison.Ordinal)) Fail(msg.Substring(6));
+                    else if (msg.StartsWith("ok:", StringComparison.Ordinal) && msg.Length > 3 && msg.Length <= 2051)
+                        Complete(msg.Substring(3), null);
                 };
-                core.NavigationCompleted += OnPageLoaded;
-                core.Navigate(LoginPage);
+                initialized = true;
+                Navigate();
             }
             catch { Complete(null, "无法启动验证窗口，请安装或修复 Microsoft Edge WebView2 运行时。"); }
-        }
-
-        private async void OnPageLoaded(object sender, CoreWebView2NavigationCompletedEventArgs e)
-        {
-            if (finished) return;
-            const string error = "无法加载官网验证组件，请检查网络后重新登录。";
-            try
-            {
-                var core = view.CoreWebView2;
-                if (!e.IsSuccess || !Allowed(core.Source)) { Complete(null, error); return; }
-                // Explicit rendering on the actual HTTPS login page; use only this widget's own callback.
-                string script = @"(function(key) {
-                    if (document.getElementById('longxia-desktop-verification')) return true;
-                    const panel = document.createElement('dialog');
-                    panel.id = 'longxia-desktop-verification';
-                    panel.style.cssText = 'padding:12px;border:0;border-radius:12px;background:white;margin:auto;color:#222';
-                    const box = document.createElement('div');
-                    box.textContent = '正在加载安全验证…';
-                    panel.appendChild(box);
-                    document.body.appendChild(panel);
-                    panel.showModal();
-                    const style = document.createElement('style');
-                    style.textContent = '#longxia-desktop-verification::backdrop{background:#f6f7f9}';
-                    document.head.appendChild(style);
-                    const fail = () => window.chrome.webview.postMessage('longxia:error');
-                    panel.oncancel = fail;
-                    function render() {
-                        try {
-                            box.textContent = '';
-                            window.turnstile.render(box, {
-                                sitekey: key,
-                                callback: result => window.chrome.webview.postMessage('longxia:ok:' + result),
-                                'error-callback': fail, 'expired-callback': fail, 'timeout-callback': fail
-                            });
-                        } catch (_) { fail(); }
-                    }
-                    if (window.turnstile) window.turnstile.ready(render);
-                    else {
-                        let api = document.querySelector('script[src^=""https://challenges.cloudflare.com/turnstile/v0/api.js""]');
-                        if (!api) {
-                            api = document.createElement('script');
-                            api.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-                            document.head.appendChild(api);
-                        }
-                        api.addEventListener('load', () => window.turnstile.ready(render), {once:true});
-                        api.addEventListener('error', fail, {once:true});
-                    }
-                    return true;
-                })(" + JsonHelper.StringifyCompact(siteKey) + ")";
-                if (await core.ExecuteScriptAsync(script) != "true") Complete(null, error);
-            }
-            catch { Complete(null, error); }
         }
     }
 }
