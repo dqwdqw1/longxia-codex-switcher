@@ -14,9 +14,20 @@ if (-not (Test-Path -LiteralPath $csc)) {
 
 $distDir = Join-Path $root 'dist'
 $stageDir = Join-Path $distDir 'stage'
-if (Test-Path -LiteralPath $distDir) {
-    Remove-Item -LiteralPath $distDir -Recurse -Force
+$sdk = Join-Path $distDir 'webview-sdk'
+$pkg = Join-Path $distDir 'webview.zip'
+$version = '1.0.4402.50'
+New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+if (!(Test-Path -LiteralPath $pkg)) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile $pkg
 }
+if ((Get-FileHash $pkg).Hash -ne 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B') { throw 'WebView2 package checksum mismatch' }
+Expand-Archive -LiteralPath $pkg -DestinationPath $sdk -Force
+$core = Join-Path $sdk 'lib/net462/Microsoft.Web.WebView2.Core.dll'
+$wv = Join-Path $sdk 'lib/net462/Microsoft.Web.WebView2.Wpf.dll'
+$x64 = Join-Path $sdk 'runtimes/win-x64/native/WebView2Loader.dll'
+$x86 = Join-Path $sdk 'runtimes/win-x86/native/WebView2Loader.dll'
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 $exeOut = Join-Path $root 'CodexSwitcher.exe'
@@ -28,6 +39,9 @@ Write-Host "=== Compiling CodexSwitcher.exe ($($srcFiles.Count) source files) ==
     /win32manifest:$manifest `
     /out:$exeOut `
     /lib:$wpfDir `
+    "/r:$core" "/r:$wv" `
+    "/resource:$core,Microsoft.Web.WebView2.Core.dll" "/resource:$wv,Microsoft.Web.WebView2.Wpf.dll" `
+    "/resource:$x64,loader64" "/resource:$x86,loader32" `
     /r:System.dll `
     /r:System.Core.dll `
     /r:System.Security.dll `
@@ -47,22 +61,21 @@ Copy-Item -LiteralPath $exeOut -Destination (Join-Path $stageDir 'CodexSwitcher.
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $stageDir 'README.md') -Force
 
 $zipCn = Join-Path $distDir 'codex登录切换.zip'
-$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.5.zip'
-$zipCompat = Join-Path $distDir 'Longxia-Codex-Switcher-v3.2.zip'
+$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.7.zip'
 Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipCn -Force
 Copy-Item -LiteralPath $zipCn -Destination $zipRelease -Force
-Copy-Item -LiteralPath $zipCn -Destination $zipCompat -Force
+
 Remove-Item -LiteralPath $stageDir -Recurse -Force
 
 $exeHash = (Get-FileHash -LiteralPath $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
 $versionManifest = [ordered]@{
-    version             = '3.5.0'
-    display_version     = 'v3.5'
+    version             = '3.7.0'
+    display_version     = 'v3.7'
     sha256              = $exeHash
     published_at        = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    download_url        = 'https://api.longxiadev.store/docs/CodexSwitcher.exe'
+    download_url        = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/download/v3.7.0/CodexSwitcher.exe'
     backup_download_url = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe'
-    changelog           = 'v3.5 更新：新增本地 DPAPI 加密记忆（自动恢复密钥、勾选模型、主题与登录态）、客户端内直接切换 Key 分组、真实流式首字延迟连通性测试与一键热更新。'
+    changelog           = 'v3.7：内置 Cloudflare Turnstile，验证后继续账户登录，保留两步验证。'
 }
 $manifestPath = Join-Path $distDir 'codex-version.json'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

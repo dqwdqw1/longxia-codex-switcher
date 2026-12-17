@@ -1,17 +1,18 @@
-# 🦞 龙虾助手 · Codex Desktop (v3.5)
+# 🦞 龙虾助手 · Codex Desktop (v3.7)
 
-> **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。无需安装 Python 或任何第三方运行库，下载双击即用！
+> **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。账户人机验证使用 Microsoft Edge WebView2 运行时。
 
 ---
 
 ## 🚀 一键下载使用（普通用户直接点这里）
 
 - 👉 **[点击直接下载单文件客户端 `CodexSwitcher.exe`（推荐 · 免解压双击即开）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe)**
-- ⚡ **[国内免翻墙高速直连下载 `CodexSwitcher.exe`](https://api.longxiadev.store/docs/CodexSwitcher.exe)**
-- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.5.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.5.zip)**
+- [下载版本清单与 SHA-256](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/codex-version.json)
+- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.zip)**
 
-> **💡 Windows 首次打开温馨提示**：
-> 由于本程序为纯绿色免签名独立 `.exe`，首次双击若弹出蓝色「Windows 已保护你的电脑」提示窗，只需点击弹窗上的 **「更多信息」** → **「仍要运行」** 即可正常打开。
+> **v3.7 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
+>
+> 验证窗口无法打开时，请安装或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。若旧版仍提示升级，请使用上面的 GitHub 下载链接。
 
 ---
 
@@ -27,7 +28,12 @@
 
 ---
 
-## 🆕 v3.5 重磅升级亮点
+## 🆕 v3.7 版本说明
+
+- 新增助手内 Turnstile 验证，验证结果只用于当次登录，保留官网安全策略。
+- 同步 v3.6 的 gpt-6.3-astra 模型优先级、模板继承和启动时更新提示。
+
+### 其他功能
 
 1. **本地 Windows DPAPI 加密记忆**：彻底告别每次打开都要重输！自动加密记住你上次使用的历史密钥列表、每个 Key 勾选的模型与默认模型、深浅外观主题，以及龙虾账户登录会话（支持自动续期），打开软件自动回填并后台刷新。
 2. **客户端内直接切换 Key 分组（登录即享）**：登录龙虾账户后，无论是「密钥与模型」页还是「账户与充值」页均可直接查看各分组专属倍率（如 `0.4x`）并一键切换任意 API Key 的所属分组，切换后自动刷新该分组支持的模型列表，还支持 `+ 新建密钥`。
@@ -39,7 +45,7 @@
 ## 🎯 为什么用它？（核心亮点）
 
 1. **零环境依赖，双击秒开**：基于 Windows 10 / 11 系统原生框架构建，单文件仅 `~170 KB`，彻底告别传统脚本需要安装 Python 或遇到微软商店空壳报错的问题。
-2. **固定内置中转节点**：默认锁定 `https://api.longxiadev.store/v1`，免去手动改地址烦恼，自带 Cloudflare 友好请求头防误拦。
+2. **固定内置中转节点**：默认锁定 `https://api.longxiadev.store/v1`，免去手动改地址烦恼。
 3. **确定即探测 + 自动同步余额**：输入 API Key 点击 **「确定 · 探测模型」**（或直接按回车），自动并发拉取该 Key 在上游支持的全部可用模型，并实时展示钱包余额、Key 额度或订阅套餐用量。
 4. **按需勾选模型（选什么加什么）**：探测出的模型以双列卡片清晰呈现，支持关键字实时搜索与「全选对话」快捷筛选；**勾选哪些模型就只往 Codex 写入哪些模型，不勾选的一律不加**。
 5. **100% 保留新模型完整能力**：针对 `gpt-6.2-astra`、`gpt-6.2-sol` 等上游新模型，自动继承 Codex 原生 ~21KB 系统指令、**发截图识图能力**与**思考强度（Reasoning Effort）选择档位**，并自动关闭中转不支持的 Fast 加速档。
@@ -109,20 +115,22 @@ longxia-codex-switcher/
     ├── app.manifest           # Windows PerMonitorV2 高分屏清晰度清单
     ├── CoreModelsAndJson.cs   # 程序入口、全局常量、DTO 模型与安全 JSON 解析序列化器
     ├── CodexLocalManager.cs   # 本机 Codex 探测、模型能力继承目录生成、无损 TOML 合并与事务回滚
+    ├── PortalVerification.cs # WebView2 官网登录验证窗口与组件加载
     ├── LongxiaClients.cs      # 中转站 /v1 接口与官网账户/支付宝微信订单/卡密核销 HTTP 客户端
     ├── ThemeControls.cs       # 浅色雅白/曜石极夜双主题动态色板、纯矢量 SVG 图标与现代控件样式
-    └── MainWindow.cs          # 980x670 宽屏侧边栏工作台主界面交互与 8 套内置回归自测套件
+    └── MainWindow.cs          # 980x670 宽屏侧边栏工作台主界面交互与 10 套内置回归自测套件
 ```
 
 ### 本地一键编译命令
-Windows 10 / 11 自带 `.NET Framework 4.x` 编译器，无需额外安装任何开发工具，直接双击 `build.cmd` 或在 PowerShell 运行：
+.NET Framework 4.8 环境下使用 Windows 10 / 11 自带 `.NET Framework 4.x` 编译器，首次构建需联网从 NuGet 下载并校验 WebView2 SDK 1.0.4402.50，直接双击 `build.cmd` 或在 PowerShell 运行：
 
 ```powershell
 # 1. 编译生成 CodexSwitcher.exe、版本清单 codex-version.json 与 dist 压缩包
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
-# 2. 运行内置 8 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
+# 2. 运行内置 10 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
 .\CodexSwitcher.exe --self-test
+.\CodexSwitcher.exe --smoke-webview
 ```
 
 ---
