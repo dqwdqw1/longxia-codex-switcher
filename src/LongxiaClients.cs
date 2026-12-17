@@ -13,7 +13,7 @@ using System.Text;
 namespace CodexLongxiaSwitcher
 {
     /// <summary>
-    /// 底层 HTTP JSON 客户端：内置标准浏览器 User-Agent 穿透 Cloudflare 防护，自动区分防火墙 HTML 拦截与真实的 401/403 业务鉴权错误。
+    /// 底层 HTTP JSON 客户端：自动区分防火墙 HTML 拦截与真实的 401/403 业务鉴权错误。
     /// </summary>
     internal static class HttpJsonClient
     {
@@ -28,6 +28,7 @@ namespace CodexLongxiaSwitcher
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = method;
+                if (url == Constants.PortalApiBase + "/auth/login") req.AllowAutoRedirect = false;
                 req.Accept = "application/json";
                 req.UserAgent = Constants.UserAgent;
                 req.Headers["Accept-Language"] = "zh-CN,zh;q=0.9";
@@ -644,11 +645,36 @@ namespace CodexLongxiaSwitcher
             return ApiResult<object>.Success(data);
         }
 
-        public static ApiResult<PortalSession> Login(string email, string password)
+        public static ApiResult<string> VerificationKey()
         {
-            Dictionary<string, object> body = new Dictionary<string, object>();
+            var raw = HttpJsonClient.SendJson("GET", Constants.PortalApiBase + "/settings/public", null, null, "登录设置");
+            var settings = UnwrapEnvelope(raw, "登录设置");
+            if (!settings.Ok) return ApiResult<string>.Fail(settings.ErrorMessage);
+            return ParseVerification(settings.Data as IDictionary<string, object>);
+        }
+
+        internal static ApiResult<string> ParseVerification(IDictionary<string, object> settings)
+        {
+            if (settings == null || !settings.ContainsKey("turnstile_enabled"))
+                return ApiResult<string>.Fail("无法读取登录验证设置，请稍后重试。");
+            if (!JsonHelper.GetBool(settings, "turnstile_enabled", true)) return ApiResult<string>.Success("");
+            string key = JsonHelper.GetString(settings, "turnstile_site_key");
+            if (string.IsNullOrWhiteSpace(key)) return ApiResult<string>.Fail("网站未提供验证组件配置。");
+            return ApiResult<string>.Success(key.Trim());
+        }
+
+        internal static Dictionary<string, object> LoginBody(string email, string password, string proof)
+        {
+            var body = new Dictionary<string, object>();
             body["email"] = (email ?? string.Empty).Trim();
             body["password"] = password ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(proof)) body["turnstile_token"] = proof;
+            return body;
+        }
+
+        public static ApiResult<PortalSession> Login(string email, string password, string proof)
+        {
+            var body = LoginBody(email, password, proof);
 
             ApiResult<object> raw = HttpJsonClient.SendJson("POST", Constants.PortalApiBase + "/auth/login", null, body, "账号登录");
             ApiResult<object> unwrapped = UnwrapEnvelope(raw, "账号登录");

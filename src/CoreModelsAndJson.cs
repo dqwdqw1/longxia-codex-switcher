@@ -31,6 +31,12 @@ namespace CodexLongxiaSwitcher
         public static int Main(string[] args)
         {
             ConfigureTls();
+            WebRuntime.Register();
+            if (args != null && args.Contains("--smoke-webview"))
+            {
+                WebRuntime.Initialize();
+                return new PortalVerification(null, true) { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 }.ShowDialog() == true ? 0 : 1;
+            }
 
             if (args != null && args.Any(a => string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase)))
             {
@@ -124,8 +130,8 @@ namespace CodexLongxiaSwitcher
         public const string WebPurchaseUrl = SiteOrigin + "/purchase";
         public const string WebOrdersUrl = SiteOrigin + "/orders";
         public const string SupportQq = "3817437893";
-        public const string AppVersion = "v3.5";
-        public const string AppSemVer = "3.5.0";
+        public const string AppVersion = "v3.7";
+        public const string AppSemVer = "3.7.0";
         public const string VersionManifestUrl = SiteOrigin + "/docs/codex-version.json";
         public const string DirectExeDownloadUrl = SiteOrigin + "/docs/CodexSwitcher.exe";
         public const string GithubLatestApiUrl = "https://api.github.com/repos/dqwdqw1/longxia-codex-switcher/releases/latest";
@@ -134,24 +140,24 @@ namespace CodexLongxiaSwitcher
         public const int ContextWindow = 800000;
         public const string CatalogFileName = "codexswitcher-models.json";
         public const string ManagedComment = "# Managed by Codex Longxia API Switcher";
-        public const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) CodexLongxiaSwitcher/3.0 Safari/537.36";
+        public const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) CodexLongxiaSwitcher/3.7 Safari/537.36";
 
         public static readonly int[] RechargeTiers = new int[] { 10, 30, 50, 100, 500, 1000 };
 
         public static readonly string[] PreferredModelOrder = new string[]
         {
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6.1-sol",
             "gpt-6.1-terra",
+            "gpt-5.6-terra",
+            "gpt-5.6-sol",
             "gpt-6-astra",
             "gpt-6-sol",
-            "gpt-6-luna",
             "gpt-6",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
             "gpt-5.6",
+            "gpt-5.5",
             "gpt-5.4",
             "gpt-5.4-mini",
             "gpt-5.3-codex",

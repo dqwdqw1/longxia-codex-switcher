@@ -2464,7 +2464,7 @@ namespace CodexLongxiaSwitcher
 
         // ==================== PAGE 2 LOGIC (PORTAL / RECHARGE / REDEEM) ====================
 
-        private void OnPortalLoginClick(object sender, RoutedEventArgs e)
+        private async void OnPortalLoginClick(object sender, RoutedEventArgs e)
         {
             if (_isBusy) return;
             string email = (_loginEmailBox.Text ?? string.Empty).Trim();
@@ -2476,11 +2476,50 @@ namespace CodexLongxiaSwitcher
             }
 
             SetBusy(true, null);
+            _pending2FaTempToken = null;
+            _twoFaCodeBox.Clear();
+            _twoFaPanel.Visibility = Visibility.Collapsed;
+            _rechargeStatusText.Text = "正在读取官网验证设置…";
+            var settings = await Task.Run(() => LongxiaPortalClient.VerificationKey());
+            if (_isClosing) return;
+            if (!settings.Ok)
+            {
+                SetBusy(false, null);
+                _rechargeStatusText.Text = settings.ErrorMessage;
+                return;
+            }
+            string proof = null;
+            if (!string.IsNullOrEmpty(settings.Data))
+            {
+                try
+                {
+                    _rechargeStatusText.Text = "请在弹窗中完成安全验证…";
+                    WebRuntime.Initialize();
+                    var dialog = new PortalVerification(settings.Data) { Owner = this };
+                    if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.Proof))
+                    {
+                        SetBusy(false, null);
+                        _rechargeStatusText.Text = dialog.Failure ?? "已取消，本次未提交账户信息。";
+                        return;
+                    }
+                    proof = dialog.Proof;
+                }
+                catch
+                {
+                    SetBusy(false, null);
+                    _rechargeStatusText.Text = "无法打开验证窗口，请安装或修复 Microsoft Edge WebView2 运行时。";
+                    return;
+                }
+            }
+            if (_isClosing) return;
+            _loginPasswordBox.Clear();
             _rechargeStatusText.Text = "正在登录龙虾账户并拉取密钥列表…";
 
-            Task.Run(delegate
+            await Task.Run(delegate
             {
-                ApiResult<PortalSession> res = LongxiaPortalClient.Login(email, pwd);
+                ApiResult<PortalSession> res = LongxiaPortalClient.Login(email, pwd, proof);
+                proof = null;
+                pwd = null;
                 List<AccountApiKeyItem> keys = null;
                 List<UserGroupItem> groups = null;
                 PortalCheckoutInfo checkout = null;
@@ -2499,6 +2538,11 @@ namespace CodexLongxiaSwitcher
                     SetBusy(false, null);
                     if (!res.Ok)
                     {
+                        if (res.ErrorCode == "TURNSTILE_VERIFICATION_FAILED")
+                        {
+                            _rechargeStatusText.Text = "网站未接受本次验证，请重新输入密码并点击登录，获取新的验证。";
+                            return;
+                        }
                         _rechargeStatusText.Text = "登录失败：" + res.ErrorMessage;
                         MessageBox.Show(this, res.ErrorMessage, "登录失败", MessageBoxButton.OK, MessageBoxImage.Error);
                         return;
@@ -3558,6 +3602,8 @@ namespace CodexLongxiaSwitcher
             }
         }
 
+        private bool _startupUpdatePromptShown;
+
         private void CheckForUpdateOnStartupSilently()
         {
             Task.Run(delegate
@@ -3568,6 +3614,25 @@ namespace CodexLongxiaSwitcher
                     RunOnUi(delegate
                     {
                         ApplyUpdateAvailableVisual(res.Data);
+                        if (_skipStartupNetwork || _isClosing || _isBusy || _startupUpdatePromptShown) return;
+                        _startupUpdatePromptShown = true;
+                        if (IsLoaded)
+                        {
+                            PromptAndRunSelfUpdate(res.Data);
+                        }
+                        else
+                        {
+                            RoutedEventHandler onLoaded = null;
+                            onLoaded = delegate
+                            {
+                                Loaded -= onLoaded;
+                                if (!_isClosing)
+                                {
+                                    PromptAndRunSelfUpdate(res.Data);
+                                }
+                            };
+                            Loaded += onLoaded;
+                        }
                     });
                 }
             });
@@ -3699,6 +3764,8 @@ namespace CodexLongxiaSwitcher
             _selectNoneBtn.IsEnabled = !busy && _modelItems.Count > 0;
             _defaultModelCombo.IsEnabled = !busy && _modelItems.Any(m => m.IsSelected);
 
+            if (_loginEmailBox != null) _loginEmailBox.IsEnabled = !busy;
+            if (_loginPasswordBox != null) _loginPasswordBox.IsEnabled = !busy;
             if (_loginSubmitBtn != null) _loginSubmitBtn.IsEnabled = !busy;
             if (_twoFaSubmitBtn != null) _twoFaSubmitBtn.IsEnabled = !busy;
             if (_createOrderBtn != null) _createOrderBtn.IsEnabled = !busy;
@@ -4009,10 +4076,11 @@ namespace CodexLongxiaSwitcher
                     AccountApiKeyItem parsedKey = LongxiaPortalClient.ParseAccountKeyItem(rawKeyItem);
                     Assert(parsedKey != null && parsedKey.Id == 77 && parsedKey.GroupId == 3 && parsedKey.GroupName == "自己用" && parsedKey.DisplayLabel.Contains("[自己用]"), "Key group parse failed");
 
+                    Assert(AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.6.0"), "SemVer 3.5.0 -> 3.6.0 compare failed");
                     Assert(AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.5.1"), "SemVer patch compare failed");
                     Assert(AppAutoUpdater.IsRemoteVersionNewer("3.2.0", "3.5.0"), "SemVer minor compare failed");
-                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.5.0"), "SemVer equal should be false");
-                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.5.0", "3.2.9"), "SemVer older should be false");
+                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.6.0", "3.6.0"), "SemVer equal should be false");
+                    Assert(!AppAutoUpdater.IsRemoteVersionNewer("3.6.0", "3.5.0"), "SemVer older should be false");
 
                     string hash = AppAutoUpdater.ComputeFileSha256(stateFile);
                     Assert(!string.IsNullOrEmpty(hash) && hash.Length == 64, "SHA256 length invalid");
@@ -4021,6 +4089,42 @@ namespace CodexLongxiaSwitcher
                 {
                     try { Directory.Delete(tempDir, true); } catch { }
                 }
+            });
+
+            check("v3.7 login policy, verification body and trusted source", delegate
+            {
+                var config = new Dictionary<string, object> { { "turnstile_enabled", true } };
+                Assert(!LongxiaPortalClient.ParseVerification(config).Ok, "Missing site key accepted");
+                config["turnstile_site_key"] = "public-test";
+                Assert(LongxiaPortalClient.ParseVerification(config).Data == "public-test", "Missing verification");
+                var req = LongxiaPortalClient.LoginBody(" test@example.invalid ", " test ", "one-use");
+                Assert((string)req["turnstile_token"] == "one-use" && (string)req["password"] == " test ", "Invalid login body");
+                config["turnstile_enabled"] = false;
+                Assert(LongxiaPortalClient.ParseVerification(config).Data == "" &&
+                    !LongxiaPortalClient.LoginBody("a", "b", null).ContainsKey("turnstile_token"), "Unexpected verification");
+                Assert(PortalVerification.Allowed(Constants.SiteOrigin + "/login?redirect=/keys") &&
+                    !PortalVerification.Allowed(Constants.SiteOrigin + ".invalid/login") &&
+                    !PortalVerification.Allowed(Constants.SiteOrigin + "/other"), "Origin mismatch");
+            });
+
+            // Suite 9: v3.6 Flagship gpt-6.3-astra Ranking/Badge, New Image Models Exclusion & Turnstile Reason Parsing
+            check("v3.6 gpt-6.3-astra priority ranking, image aux detection & Turnstile reason parse", delegate
+            {
+                List<string> sorted = LongxiaApiClient.SortModelsForDisplay(new string[]
+                {
+                    "gpt-image-2.6-sunburst",
+                    "gpt-6.1-sol",
+                    "gpt-6.3-astra",
+                    "gpt-6.2-sol",
+                    "gpt-image-2"
+                });
+                Assert(sorted[0] == "gpt-6.3-astra", "gpt-6.3-astra must be ranked #1");
+                Assert(LongxiaApiClient.GetModelBadge("gpt-6.3-astra") == "主力推荐", "gpt-6.3-astra must carry flagship badge");
+                Assert(LongxiaApiClient.IsNonChatOrAuxModel("gpt-image-2") && LongxiaApiClient.IsNonChatOrAuxModel("gpt-image-2.6-sunburst"), "gpt-image-2* must be classified as aux image model");
+
+                string reason;
+                string msg = HttpJsonClient.TryExtractApiErrorMessage("{\"code\":400,\"message\":\"turnstile verification failed\",\"reason\":\"TURNSTILE_VERIFICATION_FAILED\"}", out reason);
+                Assert(reason == "TURNSTILE_VERIFICATION_FAILED" && msg == "turnstile verification failed", "Turnstile error reason parse failed");
             });
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "SUMMARY: {0} passed, {1} failed", passed, failed));
