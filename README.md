@@ -1,4 +1,4 @@
-# 🦞 龙虾助手 · Codex Desktop (v3.7)
+# 🦞 龙虾助手 · Codex Desktop (v3.7.1)
 
 > **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。账户人机验证使用 Microsoft Edge WebView2 运行时。
 
@@ -8,9 +8,9 @@
 
 - 👉 **[点击直接下载单文件客户端 `CodexSwitcher.exe`（推荐 · 免解压双击即开）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe)**
 - [下载版本清单与 SHA-256](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/codex-version.json)
-- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.zip)**
+- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.1.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.1.zip)**
 
-> **v3.7 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
+> **v3.7.1 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
 >
 > 验证窗口无法打开时，请安装或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。若旧版仍提示升级，请使用上面的 GitHub 下载链接。
 
@@ -28,7 +28,11 @@
 
 ---
 
-## 🆕 v3.7 版本说明
+## 🆕 v3.7.1 版本说明
+
+- 启动时及运行中每 30 分钟检查一次更新。检测失败后 5 分钟再试。窗口最小化或正在执行任务时，恢复窗口并空闲后再弹窗。
+- 每次启动后，同一版本只自动提醒一次。点「否」可暂缓，随时点击左下角「升至 …」重新打开。点「是」才会下载安装。
+- 早期只有左下角提示的版本需先手动点击一次「升至 …」。
 
 - 新增助手内 Turnstile 验证，验证结果只用于当次登录，保留官网安全策略。
 - 同步 v3.6 的 gpt-6.3-astra 模型优先级、模板继承和启动时更新提示。
@@ -44,7 +48,7 @@
 
 ## 🎯 为什么用它？（核心亮点）
 
-1. **零环境依赖，双击秒开**：基于 Windows 10 / 11 系统原生框架构建，单文件仅 `~170 KB`，彻底告别传统脚本需要安装 Python 或遇到微软商店空壳报错的问题。
+1. **单文件启动**：账户验证使用 Microsoft Edge WebView2 运行时。
 2. **固定内置中转节点**：默认锁定 `https://api.longxiadev.store/v1`，免去手动改地址烦恼。
 3. **确定即探测 + 自动同步余额**：输入 API Key 点击 **「确定 · 探测模型」**（或直接按回车），自动并发拉取该 Key 在上游支持的全部可用模型，并实时展示钱包余额、Key 额度或订阅套餐用量。
 4. **按需勾选模型（选什么加什么）**：探测出的模型以双列卡片清晰呈现，支持关键字实时搜索与「全选对话」快捷筛选；**勾选哪些模型就只往 Codex 写入哪些模型，不勾选的一律不加**。
@@ -102,7 +106,7 @@
 
 ## 🛠️ 源码目录结构与自行编译
 
-本项目完全开源透明，零第三方 NuGet 依赖，任何人都可审查源码并自行在本地一键编译：
+本项目使用 Microsoft WebView2 SDK，任何人都可审查源码并自行在本地一键编译：
 
 ```text
 longxia-codex-switcher/
