@@ -1958,57 +1958,89 @@ namespace CodexLongxiaSwitcher
 
         private void OnInstallCodexClick(object sender, RoutedEventArgs e)
         {
-            MessageBoxResult confirm = MessageBox.Show(
-                this,
-                "将在 PowerShell 窗口中执行官方安装脚本安装 Codex CLI，安装完成后会自动重新识别。\n\n是否立即开始安装？",
-                "一键安装官方 Codex",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
+            if (_isBusy) return;
 
-            SetBusy(true, "正在拉起官方脚本安装 Codex CLI…");
+            SetBusy(true, "正在重新扫描本机 Codex 环境…");
             Task.Run(delegate
             {
-                string err = string.Empty;
-                try
-                {
-                    ProcessStartInfo psi = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex\"",
-                        UseShellExecute = true
-                    };
-                    using (Process p = Process.Start(psi))
-                    {
-                        if (p != null) p.WaitForExit();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    err = ex.Message;
-                }
-
-                CodexExecutable detected = CodexEnvironment.ResolveCodex();
+                CodexExecutable alreadyInstalled = CodexEnvironment.ResolveCodex();
                 RunOnUi(delegate
                 {
-                    _codex = detected;
-                    SetBusy(false, null);
-                    if (_codex != null)
+                    if (alreadyInstalled != null)
                     {
+                        _codex = alreadyInstalled;
+                        SetBusy(false, null);
                         _codexStatusDot.Fill = ThemeControls.Brush("#10B981");
                         _codexStatusText.Text = _codex.Version;
                         _installCodexBtn.Visibility = Visibility.Collapsed;
-                        _statusText.Text = "Codex 安装成功：" + _codex.Version;
+                        _statusText.Text = "已识别本机 Codex：" + _codex.Version;
+                        UpdateSwitchButtonState();
+                        return;
                     }
-                    else
+
+                    SetBusy(false, null);
+                    MessageBoxResult confirm = MessageBox.Show(
+                        this,
+                        "将打开安装窗口为您自动安装官方 OpenAI Codex 内核（优先走国内高速镜像，无需配置 Node.js 与代理；安装完成后自动识别）。\n\n是否立即开始安装？",
+                        "一键安装官方 Codex",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    if (confirm != MessageBoxResult.Yes) return;
+
+                    SetBusy(true, "正在拉起国内加速安装器安装官方 Codex CLI…");
+                    Task.Run(delegate
                     {
-                        string msg = string.IsNullOrWhiteSpace(err)
-                            ? "安装窗口已结束，但暂未识别到 codex 可执行文件，请检查网络后重试。"
-                            : "启动安装器失败：" + err;
-                        _statusText.Text = msg;
-                        MessageBox.Show(this, msg, "安装未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                    UpdateSwitchButtonState();
+                        string err = string.Empty;
+                        string tempScript = null;
+                        try
+                        {
+                            tempScript = CodexEnvironment.WriteTemporaryInstallScript();
+                            ProcessStartInfo psi = new ProcessStartInfo
+                            {
+                                FileName = "powershell.exe",
+                                Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + CodexEnvironment.QuoteWindowsArg(tempScript),
+                                UseShellExecute = true
+                            };
+                            using (Process p = Process.Start(psi))
+                            {
+                                if (p != null) p.WaitForExit();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            err = ex.Message;
+                        }
+                        finally
+                        {
+                            if (!string.IsNullOrEmpty(tempScript))
+                            {
+                                try { if (File.Exists(tempScript)) File.Delete(tempScript); } catch { }
+                            }
+                        }
+
+                        CodexExecutable detected = CodexEnvironment.ResolveCodex();
+                        RunOnUi(delegate
+                        {
+                            _codex = detected;
+                            SetBusy(false, null);
+                            if (_codex != null)
+                            {
+                                _codexStatusDot.Fill = ThemeControls.Brush("#10B981");
+                                _codexStatusText.Text = _codex.Version;
+                                _installCodexBtn.Visibility = Visibility.Collapsed;
+                                _statusText.Text = "Codex 安装成功：" + _codex.Version;
+                            }
+                            else
+                            {
+                                string msg = string.IsNullOrWhiteSpace(err)
+                                    ? "安装窗口已结束，但暂未识别到 codex 可执行文件。您可以检查网络连接后重试，或直接在微软商店（Microsoft Store）搜索安装 ChatGPT 桌面端后再点左下角刷新按钮。"
+                                    : "启动安装器失败：" + err;
+                                _statusText.Text = msg;
+                                MessageBox.Show(this, msg, "安装未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            }
+                            UpdateSwitchButtonState();
+                        });
+                    });
                 });
             });
         }
@@ -4136,6 +4168,78 @@ namespace CodexLongxiaSwitcher
                 string reason;
                 string msg = HttpJsonClient.TryExtractApiErrorMessage("{\"code\":400,\"message\":\"turnstile verification failed\",\"reason\":\"TURNSTILE_VERIFICATION_FAILED\"}", out reason);
                 Assert(reason == "TURNSTILE_VERIFICATION_FAILED" && msg == "turnstile verification failed", "Turnstile error reason parse failed");
+            });
+
+            // Suite 11: v3.7.3 Microsoft Store ChatGPT Work (MSIX) detection, PE Console vs GUI Subsystem guard, SemVer ranking & Domestic installer script
+            check("v3.7.3 MSIX ChatGPT Work discovery, PE CUI/GUI guard, highest-version pick & domestic installer", delegate
+            {
+                string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "codexswitcher-pe-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tempDir);
+                try
+                {
+                    // Build synthetic minimal PE32+ headers for Subsystem=2 (GUI) and Subsystem=3 (CUI)
+                    byte[] guiPe = new byte[256];
+                    guiPe[0] = 0x4D; guiPe[1] = 0x5A; // MZ
+                    BitConverter.GetBytes(0x80).CopyTo(guiPe, 0x3C); // e_lfanew = 0x80
+                    guiPe[0x80] = 0x50; guiPe[0x81] = 0x45; guiPe[0x82] = 0x00; guiPe[0x83] = 0x00; // PE\0\0
+                    BitConverter.GetBytes((ushort)0xF0).CopyTo(guiPe, 0x80 + 20); // SizeOfOptionalHeader
+                    BitConverter.GetBytes((ushort)0x020B).CopyTo(guiPe, 0x80 + 24); // PE32+
+                    BitConverter.GetBytes((ushort)2).CopyTo(guiPe, 0x80 + 24 + 68); // IMAGE_SUBSYSTEM_WINDOWS_GUI (2)
+
+                    byte[] cuiPe = (byte[])guiPe.Clone();
+                    BitConverter.GetBytes((ushort)3).CopyTo(cuiPe, 0x80 + 24 + 68); // IMAGE_SUBSYSTEM_WINDOWS_CUI (3)
+
+                    string guiPath = System.IO.Path.Combine(tempDir, "CodexGui.exe");
+                    string cuiPath = System.IO.Path.Combine(tempDir, "codex.exe");
+                    File.WriteAllBytes(guiPath, guiPe);
+                    File.WriteAllBytes(cuiPath, cuiPe);
+
+                    Assert(!CodexEnvironment.IsConsolePeExecutable(guiPath) && !CodexEnvironment.IsRunnableCliCandidate(guiPath), "GUI PE must be rejected as CLI candidate");
+                    Assert(CodexEnvironment.IsConsolePeExecutable(cuiPath) && CodexEnvironment.IsRunnableCliCandidate(cuiPath), "Console PE must be accepted as CLI candidate");
+
+                    Assert(CodexEnvironment.CompareCodexCliVersions("codex-cli 0.179.0", "codex-cli 0.179.0-alpha.5.1") > 0, "Stable SemVer must beat pre-release");
+                    Assert(CodexEnvironment.CompareCodexCliVersions("codex-cli 0.179.0-alpha.10.1", "codex-cli 0.179.0-alpha.5.1") > 0, "Numeric pre-release 10 > 5 failed");
+                    Assert(CodexEnvironment.CompareCodexCliVersions("codex-cli 0.179.0-alpha.5.1", "codex-cli 0.167.0-alpha.4.1") > 0, "0.179.0-alpha.5.1 > 0.167.0-alpha.4.1 failed");
+                    Assert(CodexEnvironment.CompareCodexCliVersions("codex-cli 0.167.0-alpha.4.1", "codex-cli 0.155.0") > 0, "0.167.0-alpha.4.1 > 0.155.0 failed");
+
+                    string sampleToml = "notify = [\n  \"C:\\\\Program Files\\\\WindowsApps\\\\OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0\\\\app\\\\resources\\\\codex-command-runner.exe\",\n  \"turn-ended\"\n]\n";
+                    List<string> extracted = CodexEnvironment.ExtractCandidatePathsFromConfigToml(sampleToml);
+                    Assert(extracted.Any(p => string.Equals(p, "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe", StringComparison.OrdinalIgnoreCase)),
+                        "Failed to derive MSIX codex.exe from config.toml notify path");
+
+                    string scriptPath = CodexEnvironment.WriteTemporaryInstallScript();
+                    try
+                    {
+                        byte[] rawBytes = File.ReadAllBytes(scriptPath);
+                        Assert(rawBytes.Length > 1000 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF, "Install .ps1 must carry UTF-8 BOM for PowerShell 5.1");
+                        string scriptText = File.ReadAllText(scriptPath, Encoding.UTF8);
+                        Assert(scriptText.Contains("https://registry.npmmirror.com/@openai/codex/latest") &&
+                               scriptText.Contains("Get-FileHash") &&
+                               scriptText.Contains("https://chatgpt.com/codex/install.ps1"),
+                               "Install script missing domestic mirror or fallback tiers");
+                    }
+                    finally
+                    {
+                        try { File.Delete(scriptPath); } catch { }
+                    }
+
+                    List<string> msixRoots = CodexEnvironment.DiscoverMsixPackageRoots();
+                    for (int i = 0; i < msixRoots.Count; i++)
+                    {
+                        string appGui = System.IO.Path.Combine(msixRoots[i], "app", "Codex.exe");
+                        if (File.Exists(appGui))
+                        {
+                            Assert(!CodexEnvironment.IsConsolePeExecutable(appGui), "Store app\\Codex.exe GUI launcher must never pass IsConsolePeExecutable");
+                        }
+                    }
+
+                    CodexExecutable resolved = CodexEnvironment.ResolveCodex();
+                    Assert(resolved != null && CodexEnvironment.IsRunnableCliCandidate(resolved.Path), "Resolved codex binary invalid");
+                }
+                finally
+                {
+                    try { Directory.Delete(tempDir, true); } catch { }
+                }
             });
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "SUMMARY: {0} passed, {1} failed", passed, failed));
