@@ -1,4 +1,4 @@
-# 🦞 龙虾助手 · Codex Desktop (v3.7.2)
+# 🦞 龙虾助手 · Codex Desktop (v3.7.3)
 
 > **免安装单文件 Windows 桌面客户端** —— 专为 OpenAI Codex CLI / Codex 桌面端打造的 **一键无损切号选模型 + 本地加密记忆 + 密钥分组切换 + 连通性测速 + 在线扫码直充 / 一键热更新** 工具。账户人机验证使用 Microsoft Edge WebView2 运行时。
 
@@ -8,9 +8,9 @@
 
 - 👉 **[点击直接下载单文件客户端 `CodexSwitcher.exe`（推荐 · 免解压双击即开）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe)**
 - [下载版本清单与 SHA-256](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/codex-version.json)
-- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.2.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.2.zip)**
+- 📦 **[下载完整便携包 `Longxia-Codex-Switcher-v3.7.3.zip`（含离线使用教程）](https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/Longxia-Codex-Switcher-v3.7.3.zip)**
 
-> **v3.7.2 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
+> **v3.7.3 登录步骤**：打开「账户与充值」，输入邮箱和密码，点击「登录账户」。如果官网开启了 Cloudflare Turnstile，在助手弹窗中完成验证即可继续登录。启用了两步验证的账户还需填写动态码。关闭弹窗会取消本次登录，无需手动复制 Key。
 >
 > 验证窗口无法打开时，请安装或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。若旧版仍提示升级，请使用上面的 GitHub 下载链接。
 
@@ -28,8 +28,10 @@
 
 ---
 
-## 🆕 v3.7.2 版本说明
+## 🆕 v3.7.3 版本说明
 
+- **全面识别微软商店版 `ChatGPT Work` / Codex 桌面端（MSIX）**：自动读取 Windows AppModel 注册表、桌面进程目录与配置引用，精准定位商店包内置的 `app\resources\codex.exe` 内核（通过 PE 控制台子系统签名严格排除桌面 GUI 启动器 `app\Codex.exe`），并在本机存在多个 Codex 版本时自动优选最高可用版本。
+- **「一键安装 Codex」新增国内免代理直装兜底**：优先通过国内 `npmmirror` 高速镜像安装（即使电脑未安装 Node.js 且未开代理，也能自动拉取 OpenAI 官方签名的 Windows 原生内核并校验 SHA-1 解压就绪），失败时自动回退官方脚本与 `winget`。
 - 修复安全验证卡在加载中的问题：Cloudflare 脚本加载完成后直接显示验证框，兼容网页已加载脚本的情况。保留站点人机验证与两步验证。
 
 - 启动时及运行中每 30 分钟检查一次更新。检测失败后 5 分钟再试。窗口最小化或正在执行任务时，恢复窗口并空闲后再弹窗。
@@ -70,8 +72,8 @@
 ### 第一步：打开软件并确认本机 Codex 环境
 1. 下载并双击打开 **`CodexSwitcher.exe`**。
 2. 查看界面左下角 **「本机 Codex」** 卡片：
-   - 若显示绿点与版本号（如 `codex-cli 0.167.0`），说明你的电脑已装好 Codex（支持自动识别官方桌面端、npm 全局包、VS Code / Cursor 插件内置版）。
-   - 若提示 **「未检测到 Codex」**，直接点击卡片上的 **「一键安装 Codex」** 按钮，工具会自动拉起官方安装脚本完成安装。
+   - 若显示绿点与版本号（如 `codex-cli 0.179.0`），说明你的电脑已装好 Codex（支持自动识别微软商店 `ChatGPT Work` 桌面端、官方独立桌面端、npm 全局包、VS Code / Cursor / Windsurf 插件内置版）。
+   - 若提示 **「未检测到 Codex」**，直接点击卡片上的 **「一键安装 Codex」** 按钮，工具会自动通过国内高速镜像或官方源完成免代理安装。
 
 ### 第二步：输入 API Key 探测模型（或从账户页一键提取）
 你可以通过以下任意一种方式填入密钥：
@@ -124,7 +126,7 @@ longxia-codex-switcher/
     ├── PortalVerification.cs # WebView2 官网登录验证窗口与组件加载
     ├── LongxiaClients.cs      # 中转站 /v1 接口与官网账户/支付宝微信订单/卡密核销 HTTP 客户端
     ├── ThemeControls.cs       # 浅色雅白/曜石极夜双主题动态色板、纯矢量 SVG 图标与现代控件样式
-    └── MainWindow.cs          # 980x670 宽屏侧边栏工作台主界面交互与 10 套内置回归自测套件
+    └── MainWindow.cs          # 980x670 宽屏侧边栏工作台主界面交互与 11 套内置回归自测套件
 ```
 
 ### 本地一键编译命令
@@ -134,7 +136,7 @@ longxia-codex-switcher/
 # 1. 编译生成 CodexSwitcher.exe、版本清单 codex-version.json 与 dist 压缩包
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
-# 2. 运行内置 10 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
+# 2. 运行内置 11 套自动化回归自测（沙盒环境，绝不修改本机真实配置）
 .\CodexSwitcher.exe --self-test
 .\CodexSwitcher.exe --smoke-webview
 ```

@@ -61,7 +61,7 @@ Copy-Item -LiteralPath $exeOut -Destination (Join-Path $stageDir 'CodexSwitcher.
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $stageDir 'README.md') -Force
 
 $zipCn = Join-Path $distDir 'codex登录切换.zip'
-$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.7.2.zip'
+$zipRelease = Join-Path $distDir 'Longxia-Codex-Switcher-v3.7.3.zip'
 Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipCn -Force
 Copy-Item -LiteralPath $zipCn -Destination $zipRelease -Force
 
@@ -69,13 +69,13 @@ Remove-Item -LiteralPath $stageDir -Recurse -Force
 
 $exeHash = (Get-FileHash -LiteralPath $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
 $versionManifest = [ordered]@{
-    version             = '3.7.2'
-    display_version     = 'v3.7.2'
+    version             = '3.7.3'
+    display_version     = 'v3.7.3'
     sha256              = $exeHash
     published_at        = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    download_url        = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/download/v3.7.2/CodexSwitcher.exe'
+    download_url        = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/download/v3.7.3/CodexSwitcher.exe'
     backup_download_url = 'https://github.com/dqwdqw1/longxia-codex-switcher/releases/latest/download/CodexSwitcher.exe'
-    changelog           = '修复安全验证一直加载的问题：脚本就绪后直接显示验证框，保留 Cloudflare 和两步验证。'
+    changelog           = '修复微软商店版 ChatGPT Work / Codex 桌面端无法被自动识别的问题（自动优选本机最新内核），并为「一键安装 Codex」新增国内高速镜像直装兜底（无需 Node.js 与代理）。'
 }
 $manifestPath = Join-Path $distDir 'codex-version.json'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
